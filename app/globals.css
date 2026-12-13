@@ -1,0 +1,32 @@
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  background: #0c0d10;
+  color: #f5f5f5;
+  font-family: Arial, sans-serif;
+}
+
+button, textarea {
+  font-family: inherit;
+}
+
+button {
+  transition: background 0.2s ease;
+}
+
+button:hover {
+  filter: brightness(1.15);
+}
+
+textarea::placeholder {
+  color: #777;
+}
