@@ -7,13 +7,15 @@ export async function POST(request) {
 
     if (!apiKey) {
       return Response.json(
-        { error: "Chiave OpenRouter mancante nelle variabili di Vercel." },
+        { error: "Chiave OpenRouter mancante nelle variabili Vercel." },
         { status: 500 }
       );
     }
 
     const body = await request.json();
     const messages = Array.isArray(body.messages) ? body.messages : [];
+    const currentHtml =
+      typeof body.currentHtml === "string" ? body.currentHtml : "";
 
     const safeMessages = messages
       .filter(
@@ -22,7 +24,10 @@ export async function POST(request) {
           ["user", "assistant"].includes(m.role) &&
           typeof m.content === "string"
       )
-      .map(({ role, content }) => ({ role, content }));
+      .map(({ role, content }) => ({
+        role,
+        content: content.slice(0, 20000)
+      }));
 
     if (!safeMessages.length) {
       return Response.json(
@@ -30,6 +35,33 @@ export async function POST(request) {
         { status: 400 }
       );
     }
+
+    const systemPrompt = `
+Sei il motore di AI Studio Private, un generatore professionale di siti web.
+
+OBIETTIVO:
+Creare siti web completi, moderni, belli e responsive.
+
+REGOLE:
+- Rispondi sempre in italiano.
+- Quando l'utente chiede di creare un sito, genera un documento HTML COMPLETO.
+- Includi CSS e JavaScript direttamente nello stesso documento.
+- Usa un design moderno, professionale e curato.
+- Il sito deve funzionare su computer, tablet e smartphone.
+- Non usare React, Next.js o librerie che richiedono installazione.
+- Puoi usare immagini pubbliche tramite URL HTTPS.
+- Crea menu, pulsanti e interazioni funzionanti.
+- Non restituire spiegazioni al posto del codice.
+- Restituisci il codice dentro un unico blocco \`\`\`html.
+- Quando l'utente chiede una modifica, modifica il sito esistente senza ricominciare da zero.
+- Conserva tutte le funzionalità già presenti, salvo richiesta diversa.
+- Se viene fornito un sito esistente, restituisci sempre il documento HTML completo aggiornato.
+
+${currentHtml ? `
+CODICE HTML ATTUALE DA MODIFICARE:
+${currentHtml}
+` : "Non esiste ancora un sito. Creane uno nuovo."}
+`;
 
     const response = await fetch(
       "https://openrouter.ai/api/v1/chat/completions",
@@ -43,11 +75,7 @@ export async function POST(request) {
         body: JSON.stringify({
           model: "openrouter/free",
           messages: [
-            {
-              role: "system",
-              content:
-                "Sei l'assistente di AI Studio Private. Rispondi in italiano e aiuta l'utente a creare siti web. Quando proponi codice, indica il file in cui inserirlo."
-            },
+            { role: "system", content: systemPrompt },
             ...safeMessages
           ]
         })
@@ -58,7 +86,11 @@ export async function POST(request) {
 
     if (!response.ok) {
       return Response.json(
-        { error: result?.error?.message || "Errore del servizio AI." },
+        {
+          error:
+            result?.error?.message ||
+            "Errore durante la generazione AI."
+        },
         { status: response.status }
       );
     }
@@ -67,14 +99,20 @@ export async function POST(request) {
 
     if (!reply) {
       return Response.json(
-        { error: "L'intelligenza artificiale non ha restituito una risposta." },
+        { error: "L'AI non ha restituito una risposta." },
         { status: 502 }
       );
     }
 
-    return Response.json({ reply });
+    const match = reply.match(/```(?:html)?\s*([\s\S]*?)```/i);
+    const html = match ? match[1].trim() : "";
+
+    return Response.json({
+      reply,
+      html
+    });
   } catch (error) {
-    console.error(error);
+    console.error("AI Studio error:", error);
 
     return Response.json(
       { error: "Errore interno del server." },
