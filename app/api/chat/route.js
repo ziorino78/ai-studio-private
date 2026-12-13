@@ -72,8 +72,10 @@ ${currentHtml}
           "Content-Type": "application/json",
           "X-Title": "AI Studio Private"
         },
+        signal: AbortSignal.timeout(285000),
         body: JSON.stringify({
           model: "openrouter/free",
+          provider: { sort: "latency" },
           messages: [
             { role: "system", content: systemPrompt },
             ...safeMessages
@@ -82,7 +84,16 @@ ${currentHtml}
       }
     );
 
-    const result = await response.json();
+    const rawResult = await response.text();
+    let result;
+    try {
+      result = JSON.parse(rawResult);
+    } catch {
+      return Response.json(
+        { error: "Il servizio AI ha restituito una risposta non valida. Riprova tra poco." },
+        { status: 502 }
+      );
+    }
 
     if (!response.ok) {
       return Response.json(
@@ -113,6 +124,13 @@ ${currentHtml}
     });
   } catch (error) {
     console.error("AI Studio error:", error);
+
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      return Response.json(
+        { error: "Il modello AI sta impiegando troppo tempo. Riprova: stiamo selezionando i modelli più veloci disponibili." },
+        { status: 504 }
+      );
+    }
 
     return Response.json(
       { error: "Errore interno del server." },
