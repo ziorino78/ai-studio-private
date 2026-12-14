@@ -79,9 +79,11 @@ export async function POST(request) {
     const reply = result?.choices?.[0]?.message?.content;
     if (!reply || typeof reply !== "string") return Response.json({ error: "Il modello AI non ha restituito contenuti. Riprova." }, { status: 502 });
 
-    const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
+    const match = reply.match(/`{3}[^\n]*\n([\s\S]*?)`{3}/i);
     let html = match ? match[1].trim() : "";
-    if (!html && /<!doctype html|<html[\s>]/i.test(reply)) html = reply.trim();
+    if (!html && /<!doctype html|<html[\s>]/i.test(reply)) {
+      html = reply.slice(reply.search(/<!doctype html|<html[\s>]/i)).trim();
+    }
 
     if (html && !/<!doctype html|<html[\s>]/i.test(html)) {
       html = "<!DOCTYPE html>\n<html lang=\"it\">\n<head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head>\n<body>\n" + html + "\n</body>\n</html>";
