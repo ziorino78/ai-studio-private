@@ -126,9 +126,9 @@ export default function Home() {
             <button className="project-select">{projectName} <ChevronDown size={14} /></button>
           </div>
           <div className="top-actions">
-            <div className="saved-state"><span /> Salvato</div>
+            <div className="saved-state"><span /> Workspace pronto</div>
             <button style={btn} onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri</button>
-            <button className="deploy-button" onClick={openPreview} disabled={!html}><Rocket size={14} /> Pubblica <ChevronDown size={13} /></button>
+            <button className="deploy-button" onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri sito</button>
           </div>
         </header>
 
