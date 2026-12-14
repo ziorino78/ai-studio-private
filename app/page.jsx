@@ -24,7 +24,7 @@ export default function Home() {
   }, [messages, loading]);
 
   function extractHTML(reply) {
-    const match = reply.match(/\`{3}(?:html)?\s*([\s\S]*?)\`{3}/i);
+    const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
     const candidate = match ? match[1].trim() : reply.trim();
     return /<!doctype html|<html[\s>]/i.test(candidate) ? candidate : "";
   }
@@ -257,7 +257,7 @@ export default function Home() {
         </div>
       </section>
 
-      <style jsx global>{\`
+      <style jsx global>{`
         * { box-sizing: border-box; }
         html, body { margin: 0; min-height: 100%; background: #0b0c10; }
         button, textarea { font: inherit; }
@@ -358,7 +358,7 @@ export default function Home() {
         .preview-footer b { color: #484954; padding: 0 4px; }
         @media (max-width: 980px) { .builder-grid { grid-template-columns: minmax(300px, 340px) minmax(0,1fr); } .preview-panel { padding: 14px; } .saved-state { display: none; } }
         @media (max-width: 720px) { .icon-rail { display: none; } .topbar { padding: 0 12px; } .brand-name { font-size: 11px; } .private-tag, .crumb, .project-select, .saved-state { display: none; } .builder-grid { display: flex; flex-direction: column; } .chat-panel { min-height: 570px; border-right: 0; border-bottom: 1px solid #292a35; } .preview-panel { min-height: 550px; } .top-actions { gap: 6px; } .deploy-button { padding: 0 9px; } .preview-toolbar { flex-wrap: wrap; } .canvas { min-height: 420px; } }
-      \`}</style>
+      `}</style>
     </main>
   );
 }
