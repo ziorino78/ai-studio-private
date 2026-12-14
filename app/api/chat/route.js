@@ -15,7 +15,7 @@ export async function POST(request) {
       .slice(-10)
       .map(({ role, content }) => ({
         role,
-        content: content.replace(/\`{3}[\s\S]*?\`{3}/g, role === "assistant" ? "[codice già presente nell'anteprima]" : "$&")
+        content: content.replace(/`{3}[\s\S]*?`{3}/g, role === "assistant" ? "[codice già presente nell'anteprima]" : "$&")
           .slice(role === "user" ? -5000 : -1200)
       }))
       .filter(m => m.content.trim());
@@ -47,7 +47,7 @@ export async function POST(request) {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
-        Authorization: \`Bearer \${apiKey}\`,
+        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
         "X-Title": "AI Studio Private"
       },
@@ -77,7 +77,7 @@ export async function POST(request) {
     const reply = result?.choices?.[0]?.message?.content;
     if (!reply || typeof reply !== "string") return Response.json({ error: "Il modello AI non ha restituito contenuti. Riprova." }, { status: 502 });
 
-    const match = reply.match(/\`{3}(?:html)?\s*([\s\S]*?)\`{3}/i);
+    const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
     let html = match ? match[1].trim() : "";
     if (!html && /<!doctype html|<html[\s>]/i.test(reply)) html = reply.trim();
 
