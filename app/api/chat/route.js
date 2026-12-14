@@ -46,38 +46,62 @@ export async function POST(request) {
       "- Dai priorità alla qualità del risultato rispetto a spiegazioni."
     ].join("\n");
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "X-Title": "AI Studio Private"
-      },
-      signal: AbortSignal.timeout(285000),
-      body: JSON.stringify({
-        model: "openrouter/free",
-        provider: { sort: "latency", allow_fallbacks: true },
-        temperature: 0.7,
-        max_tokens: 10000,
-        messages: [
-          { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE HTML ATTUALE:\n" + currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.") },
-          ...safeMessages
-        ]
-      })
-    });
+    let result = null;
+    let reply = "";
 
-    const raw = await response.text();
-    let result;
-    try {
-      result = JSON.parse(raw);
-    } catch {
-      return Response.json({ error: "Il servizio AI ha restituito una risposta non valida. Riprova tra poco." }, { status: 502 });
+    // I modelli gratuiti possono occasionalmente restituire una scelta vuota.
+    // In quel caso riproviamo una sola volta con parametri più leggeri.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "X-Title": "AI Studio Private"
+        },
+        signal: AbortSignal.timeout(120000),
+        body: JSON.stringify({
+          model: "openrouter/free",
+          provider: { sort: attempt === 0 ? "latency" : "throughput", allow_fallbacks: true },
+          temperature: attempt === 0 ? 0.7 : 0.4,
+          max_tokens: attempt === 0 ? 10000 : 7000,
+          messages: [
+            { role: "system", content: systemPrompt + (currentHtml ? "\\n\\nCODICE HTML ATTUALE:\\n" + currentHtml : "\\n\\nNon esiste ancora un progetto. Crea un sito nuovo.") },
+            ...safeMessages,
+            ...(attempt === 1 ? [{ role: "system", content: "IMPORTANTE: restituisci ora il documento HTML completo. Non lasciare la risposta vuota." }] : [])
+          ]
+        })
+      });
+
+      const raw = await response.text();
+      try {
+        result = JSON.parse(raw);
+      } catch {
+        return Response.json({ error: "OpenRouter ha restituito una risposta non leggibile. Riprova tra poco." }, { status: 502 });
+      }
+
+      if (!response.ok) {
+        return Response.json({ error: result?.error?.message || "Errore durante la generazione AI." }, { status: response.status });
+      }
+
+      const content = result?.choices?.[0]?.message?.content;
+      reply = typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map(part => typeof part === "string" ? part : part?.text || "").join("\\n").trim()
+          : "";
+
+      if (reply.trim()) break;
     }
 
-    if (!response.ok) return Response.json({ error: result?.error?.message || "Errore durante la generazione AI." }, { status: response.status });
-
-    const reply = result?.choices?.[0]?.message?.content;
-    if (!reply || typeof reply !== "string") return Response.json({ error: "Il modello AI non ha restituito contenuti. Riprova." }, { status: 502 });
+    if (!reply.trim()) {
+      const finishReason = result?.choices?.[0]?.finish_reason;
+      return Response.json({
+        error: finishReason
+          ? `Il modello gratuito ha terminato senza generare testo (motivo: ${finishReason}). Riprova tra poco.`
+          : "I modelli gratuiti disponibili non hanno restituito contenuti dopo due tentativi. Riprova tra poco."
+      }, { status: 502 });
+    }
 
     const match = reply.match(/`{3}[^\n]*\n([\s\S]*?)`{3}/i);
     let html = match ? match[1].trim() : "";
