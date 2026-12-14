@@ -66,7 +66,7 @@ export async function POST(request) {
           temperature: attempt === 0 ? 0.7 : 0.4,
           max_tokens: attempt === 0 ? 10000 : 7000,
           messages: [
-            { role: "system", content: systemPrompt + (currentHtml ? "\\n\\nCODICE HTML ATTUALE:\\n" + currentHtml : "\\n\\nNon esiste ancora un progetto. Crea un sito nuovo.") },
+            { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE HTML ATTUALE:\n" + currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.") },
             ...safeMessages,
             ...(attempt === 1 ? [{ role: "system", content: "IMPORTANTE: restituisci ora il documento HTML completo. Non lasciare la risposta vuota." }] : [])
           ]
@@ -88,7 +88,7 @@ export async function POST(request) {
       reply = typeof content === "string"
         ? content
         : Array.isArray(content)
-          ? content.map(part => typeof part === "string" ? part : part?.text || "").join("\\n").trim()
+          ? content.map(part => typeof part === "string" ? part : part?.text || "").join("\n").trim()
           : "";
 
       if (reply.trim()) break;
