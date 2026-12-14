@@ -28,6 +28,8 @@ export async function POST(request) {
       "QUALITÀ VISIVA OBBLIGATORIA:",
       "- Progetta come un'agenzia digitale premium: gerarchia tipografica forte, spaziatura intenzionale, griglie coerenti, palette limitata e contrasto eccellente.",
       "- Evita layout generici, pagine vuote, gradienti casuali, card ripetute senza criterio, emoji come icone e stile da template economico.",
+      "- NON creare una pagina completamente nera o quasi vuota. Usa uno sfondo chiaro o una palette coerente con il brand, testo leggibile e contenuti visibili fin dal primo caricamento. Il body deve avere contenuto reale, non solo un background.",
+      "- Prima di terminare, verifica mentalmente che il body contenga header, hero visibile, titoli, testo, immagini o elementi grafici e almeno due sezioni aggiuntive; evita testo dello stesso colore dello sfondo.",
       "- Crea una hero memorabile, navigazione curata, sezioni con ritmo visivo, CTA evidenti, footer completo e dettagli coerenti con il settore.",
       "- Usa immagini pertinenti da fonti remote affidabili con URL diretti; prevedi alt text e fallback.",
       "- Usa CSS moderno, variabili, stati hover/focus, animazioni sobrie e responsive mobile-first.",
