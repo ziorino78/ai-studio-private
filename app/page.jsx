@@ -164,7 +164,7 @@ export default function Home() {
           <div className="top-actions">
             <div className="saved-state"><span /> {saveState}</div>
             <button style={btn} onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri</button>
-            <button className="deploy-button" onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri sito</button>
+            <button className="deploy-button" onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri anteprima</button>
           </div>
         </header>
 
