@@ -13,6 +13,8 @@ export default function Home() {
   const [messages, setMessages] = useState([]);
   const [tab, setTab] = useState("Preview");
   const [loading, setLoading] = useState(false);
+  const [workStatus, setWorkStatus] = useState("");
+  const [workSteps, setWorkSteps] = useState([]);
   const [html, setHtml] = useState("");
   const [device, setDevice] = useState("desktop");
   const [copied, setCopied] = useState(false);
@@ -66,6 +68,8 @@ export default function Home() {
     setMessages(updated);
     setPrompt("");
     setLoading(true);
+    setWorkSteps([{ label: "Richiesta ricevuta", detail: "Sto preparando il contesto del progetto.", done: true }, { label: "Invio al motore AI gratuito", detail: "La richiesta viene inviata a OpenRouter.", done: false }]);
+    setWorkStatus("Invio al motore AI gratuito…");
 
     if (!html && projectName === "Nuovo progetto") {
       setProjectName(text.length > 34 ? text.slice(0, 34) + "…" : text);
@@ -78,7 +82,11 @@ export default function Home() {
         body: JSON.stringify({ messages: updated, currentHtml: html })
       });
 
+      setWorkSteps(prev => [...prev.map(step => ({ ...step, done: true })), { label: "Generazione della risposta", detail: "In attesa del modello gratuito selezionato dal router.", done: false }]);
+      setWorkStatus("Il modello AI sta elaborando la richiesta…");
       const rawResponse = await response.text();
+      setWorkSteps(prev => [...prev.map(step => ({ ...step, done: true })), { label: "Risposta ricevuta", detail: "Sto controllando il contenuto restituito dal motore AI.", done: true }]);
+      setWorkStatus("Risposta ricevuta: controllo del risultato…");
       let data;
       try {
         data = JSON.parse(rawResponse);
@@ -89,6 +97,8 @@ export default function Home() {
 
       const nextHtml = data.html || extractHTML(data.reply || "");
       if (nextHtml) {
+        setWorkSteps(prev => [...prev, { label: "Aggiornamento del frontend", detail: "HTML ricevuto: aggiorno il codice e l’anteprima del sito.", done: true }]);
+        setWorkStatus("Aggiornamento del frontend e dell’anteprima…");
         setHtml(nextHtml);
         setTab("Preview");
         setMessages([...updated, {
@@ -96,15 +106,18 @@ export default function Home() {
           content: html ? "Modifica applicata. L'anteprima è stata aggiornata." : "Il tuo primo sito è pronto. Puoi visualizzarlo qui e chiedermi tutte le modifiche che vuoi."
         }]);
       } else {
+        setWorkSteps(prev => [...prev, { label: "Risposta pronta", detail: "L’AI ha risposto in chat. Non è stato generato o modificato HTML.", done: true }]);
         setMessages([...updated, {
           role: "assistant",
           content: data.reply || "Non ho ricevuto un risultato. Riprova con una richiesta più specifica."
         }]);
       }
     } catch (error) {
+      setWorkSteps(prev => [...prev, { label: "Operazione non completata", detail: error.message, done: true }]);
       setMessages([...updated, { role: "assistant", content: "Non sono riuscito a completare la richiesta: " + error.message }]);
     } finally {
       setLoading(false);
+      setWorkStatus("");
     }
   }
 
@@ -212,8 +225,17 @@ export default function Home() {
                   <div className="message-avatar"><Sparkles size={14} /></div>
                   <div className="message-body">
                     <div className="message-author">AI Studio</div>
-                    <div className="thinking"><span /><span /><span /> Sto analizzando la richiesta e preparando la risposta…</div>
-                    <div className="thinking-note">Se servono dettagli importanti, prima ti farò qualche domanda. Non mostrerò ricerche web che non ho eseguito.</div>
+                    <div className="activity-panel" aria-live="polite">
+                      <div className="activity-heading"><span className="activity-pulse" /> LAVORO IN CORSO</div>
+                      {workSteps.map((step, index) => (
+                        <div className="activity-step" key={index}>
+                          <span className={step.done ? "activity-check done" : "activity-check active"}>{step.done ? "✓" : <span />}</span>
+                          <div><b>{step.label}</b><small>{step.detail}</small></div>
+                        </div>
+                      ))}
+                      {workStatus && <div className="activity-current">{workStatus}</div>}
+                    </div>
+                    <div className="thinking-note">Ti mostro le fasi effettive della richiesta. Le ricerche web verranno indicate solo quando saranno realmente eseguite.</div>
                   </div>
                 </div>
               )}
@@ -348,6 +370,18 @@ export default function Home() {
         .thinking span { width: 5px; height: 5px; background: #a78bfa; border-radius: 50%; animation: pulse 1s infinite ease-in-out; }
         .thinking span:nth-child(2) { animation-delay: .15s; } .thinking span:nth-child(3) { animation-delay: .3s; }
         .thinking-note { margin-top: 7px; color: #777987; font-size: 10px; line-height: 1.5; }
+        .activity-panel { margin-top: 9px; padding: 12px; border: 1px solid #393244; border-radius: 11px; background: linear-gradient(145deg,#1b1924,#15161d); }
+        .activity-heading { display: flex; align-items: center; gap: 7px; color: #bca8ff; font-size: 9px; font-weight: 800; letter-spacing: 1.1px; margin-bottom: 11px; }
+        .activity-pulse { width: 7px; height: 7px; border-radius: 50%; background: #a78bfa; box-shadow: 0 0 10px #a78bfa; animation: pulse 1.2s infinite; }
+        .activity-step { display: flex; align-items: flex-start; gap: 9px; margin: 9px 0; }
+        .activity-check { flex: 0 0 17px; width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%; font-size: 10px; }
+        .activity-check.done { color: #75d8ae; background: #1d3b32; }
+        .activity-check.active { border: 1px solid #8e73d6; }
+        .activity-check.active span { width: 5px; height: 5px; border-radius: 50%; background: #bca8ff; animation: pulse 1s infinite; }
+        .activity-step b, .activity-step small { display: block; }
+        .activity-step b { color: #d7d2e6; font-size: 10px; font-weight: 650; }
+        .activity-step small { margin-top: 3px; color: #858391; font-size: 9px; line-height: 1.5; }
+        .activity-current { margin: 10px 0 0 26px; color: #bba8f5; font-size: 9px; }
         @keyframes pulse { 0%,80%,100% { opacity: .3; transform: scale(.8); } 40% { opacity: 1; transform: scale(1.15); } }
         .composer-wrap { padding: 12px 17px 15px; border-top: 1px solid #24252e; background: #101117; }
         .composer { border: 1px solid #393442; background: #17171f; border-radius: 13px; padding: 12px; box-shadow: 0 8px 28px #0002; }
