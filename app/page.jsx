@@ -406,6 +406,7 @@ export default function Home() {
           </section>
         </div>
       )}
+      <style jsx global>{`
         .library-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: #050509b8; backdrop-filter: blur(8px); }
         .library-modal { width: min(560px, 100%); max-height: min(680px, 90vh); overflow: auto; padding: 22px; border: 1px solid #373342; border-radius: 17px; background: #14141c; color: #eeeef4; box-shadow: 0 25px 100px #0009; }
         .library-header { display: flex; justify-content: space-between; gap: 16px; }
@@ -425,7 +426,6 @@ export default function Home() {
         .library-delete { width: 30px; height: 30px; border-radius: 7px; font-size: 19px; }
         .library-delete:hover { color: #ff8e9a; background: #42232b; }
         .library-foot { margin-top: 15px; padding-top: 13px; border-top: 1px solid #2a2a34; }
-      <style jsx global>{`
         * { box-sizing: border-box; }
         html, body { margin: 0; min-height: 100%; background: #0b0c10; }
         button, textarea { font: inherit; }
