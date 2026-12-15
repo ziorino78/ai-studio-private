@@ -18,6 +18,8 @@ export default function Home() {
   const [html, setHtml] = useState("");
   const [device, setDevice] = useState("desktop");
   const [copied, setCopied] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishedUrl, setPublishedUrl] = useState("");
   const [projectName, setProjectName] = useState("Nuovo progetto");
   const [projects, setProjects] = useState([]);
   const [activeProjectId, setActiveProjectId] = useState("");
@@ -183,6 +185,28 @@ export default function Home() {
     window.open(url, "_blank", "noopener,noreferrer");
   }
 
+  async function publishSite() {
+    if (!html || publishing) return;
+    const password = window.prompt("Inserisci la password di pubblicazione configurata su Vercel. Non è la password di GitHub.");
+    if (!password) return;
+    setPublishing(true);
+    try {
+      const response = await fetch("/api/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-publish-password": password },
+        body: JSON.stringify({ html, projectName })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Pubblicazione non riuscita.");
+      setPublishedUrl(data.url);
+      window.alert("Pubblicazione inviata! Vercel deve completare il nuovo deploy.\n\nQuando il deployment sarà Ready, il sito sarà disponibile qui:\n" + data.url);
+    } catch (error) {
+      window.alert(error.message);
+    } finally {
+      setPublishing(false);
+    }
+  }
+
   const btn = {
     height: 36, padding: "0 12px", display: "inline-flex",
     alignItems: "center", justifyContent: "center", gap: 8,
@@ -211,8 +235,9 @@ export default function Home() {
           </div>
           <div className="top-actions">
             <div className="saved-state"><span /> {saveState}</div>
+            {publishedUrl && <a className="published-link" href={publishedUrl} target="_blank" rel="noreferrer">Sito pubblicato <ExternalLink size={12}/></a>}
             <button style={btn} onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri</button>
-            <button className="deploy-button" onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri anteprima</button>
+            <button className="deploy-button" onClick={publishSite} disabled={!html || publishing}><Rocket size={14} /> {publishing ? "Pubblicazione…" : "Pubblica online"}</button>
           </div>
         </header>
 
@@ -424,6 +449,7 @@ export default function Home() {
         .top-actions { gap: 9px; }
         .saved-state { gap: 7px; color: #858694; font-size: 11px; margin-right: 8px; }
         .saved-state span, .canvas-status span, .footer-dot { width: 6px; height: 6px; border-radius: 50%; background: #45c995; display: inline-block; }
+        .published-link { display: inline-flex; align-items: center; gap: 5px; color: #a995f7; font-size: 10px; text-decoration: none; white-space: nowrap; }
         .deploy-button { height: 36px; border: 0; border-radius: 9px; padding: 0 13px; display: inline-flex; align-items: center; gap: 8px; background: #8b69f5; color: white; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 16px #805cff30; }
         .builder-grid { flex: 1; min-height: calc(100vh - 62px); display: grid; grid-template-columns: minmax(330px, 390px) minmax(0, 1fr); }
         .chat-panel { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid #22232c; background: #101117; }
