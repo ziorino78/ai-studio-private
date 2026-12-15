@@ -17,11 +17,40 @@ export default function Home() {
   const [device, setDevice] = useState("desktop");
   const [copied, setCopied] = useState(false);
   const [projectName, setProjectName] = useState("Nuovo progetto");
+  const [saveState, setSaveState] = useState("Caricamento…");
+  const hydratedRef = useRef(false);
   const endRef = useRef(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ai-studio-private-workspace-v1");
+      if (saved) {
+        const project = JSON.parse(saved);
+        if (Array.isArray(project.messages)) setMessages(project.messages);
+        if (typeof project.html === "string") setHtml(project.html);
+        if (typeof project.projectName === "string") setProjectName(project.projectName);
+      }
+    } catch {
+      localStorage.removeItem("ai-studio-private-workspace-v1");
+    } finally {
+      hydratedRef.current = true;
+      setSaveState("Salvato");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    try {
+      localStorage.setItem("ai-studio-private-workspace-v1", JSON.stringify({ messages, html, projectName }));
+      setSaveState("Salvato");
+    } catch {
+      setSaveState("Salvataggio non disponibile");
+    }
+  }, [messages, html, projectName]);
 
   function extractHTML(reply) {
     const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
@@ -49,7 +78,13 @@ export default function Home() {
         body: JSON.stringify({ messages: updated, currentHtml: html })
       });
 
-      const data = await response.json();
+      const rawResponse = await response.text();
+      let data;
+      try {
+        data = JSON.parse(rawResponse);
+      } catch {
+        throw new Error("Il server ha restituito una risposta non valida. Riprova tra poco; se continua, controlliamo il deployment.");
+      }
       if (!response.ok) throw new Error(data.error || "Errore durante la generazione.");
 
       const nextHtml = data.html || extractHTML(data.reply || "");
@@ -126,7 +161,7 @@ export default function Home() {
             <button className="project-select">{projectName} <ChevronDown size={14} /></button>
           </div>
           <div className="top-actions">
-            <div className="saved-state"><span /> Workspace pronto</div>
+            <div className="saved-state"><span /> {saveState}</div>
             <button style={btn} onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri</button>
             <button className="deploy-button" onClick={openPreview} disabled={!html}><ExternalLink size={14} /> Apri sito</button>
           </div>
