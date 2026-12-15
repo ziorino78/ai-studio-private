@@ -54,11 +54,11 @@ export async function POST(request) {
       return Response.json({ error: reason }, { status: response.status === 401 || response.status === 403 ? 502 : 500 });
     }
 
-    const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://ai-studio-private.vercel.app").replace(/\/$/, "");
+    const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin).replace(/\/$/, "");
     return Response.json({
       ok: true,
       slug,
-      url: baseUrl + "/sites/" + slug + "/",
+      url: baseUrl + "/sites/" + slug + "/index.html",
       commit: result.commit?.sha || null,
       message: "Sito inviato a GitHub. Vercel avvierà automaticamente la pubblicazione."
     });
