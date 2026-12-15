@@ -41,10 +41,10 @@ export async function POST(request) {
           const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method:"POST",
             headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","X-Title":"AI Studio Private"},
-            signal:AbortSignal.timeout(75000),
+            signal:AbortSignal.timeout(120000),
             body:JSON.stringify({
               model:"openrouter/free",provider:{sort:"throughput",allow_fallbacks:true},stream:true,
-              temperature:0.55,max_tokens:6000,
+              temperature:0.45,max_tokens:4500,
               messages:[{role:"system",content:systemPrompt+(currentHtml ? "\n\nCODICE HTML ATTUALE:\n"+currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.")},...safeMessages]
             })
           });
