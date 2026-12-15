@@ -1,128 +1,82 @@
-
 export const runtime = "nodejs";
+export const maxDuration = 300;
+const encoder = new TextEncoder();
 
 export async function POST(request) {
-  try {
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) return Response.json({ error: "Chiave OpenRouter mancante nelle variabili Vercel." }, { status: 500 });
-
-    const body = await request.json();
-    const messages = Array.isArray(body.messages) ? body.messages : [];
-    const currentHtml = typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "";
-
-    const safeMessages = messages
-      .filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
-      .slice(-8)
-      .map(({ role, content }) => ({
-        role,
-        content: content.replace(/`{3}[\s\S]*?`{3}/g, role === "assistant" ? "[codice già presente nell'anteprima]" : "$&")
-          .slice(role === "user" ? -3500 : -700)
-      }))
-      .filter(m => m.content.trim());
-
-    if (!safeMessages.length) return Response.json({ error: "Scrivi una richiesta prima di inviare." }, { status: 400 });
-
-    const systemPrompt = [
-      "Sei il lead designer e senior frontend engineer di AI Studio Private, un builder visuale di siti web di qualità professionale.",
-      "LINGUA E CONVERSAZIONE: comunica in italiano in modo naturale. NON generare subito codice se mancano informazioni essenziali: fai prima 1-3 domande brevi e mirate, poi aspetta la risposta. Chiedi chiarimenti solo quando cambiano davvero il risultato; non interrogare inutilmente l'utente se la richiesta è già chiara.",
-      "MODALITÀ DI RISPOSTA: se devi fare domande, spiegare, proporre un piano o confermare i requisiti, rispondi in normale testo senza HTML. Quando hai abbastanza informazioni e devi creare/modificare il sito, restituisci il documento HTML completo in un unico blocco di codice HTML. Se l'utente chiede una semplice informazione, rispondi direttamente senza creare un sito.",
-      "TRASPARENZA: non affermare mai di aver cercato sul web, visitato siti, aperto file o verificato qualcosa se non è stato realmente fatto tramite uno strumento disponibile. Se non hai accesso alla ricerca web in questa richiesta, dillo chiaramente e non inventare fonti, siti consultati o risultati. Spiega in modo breve cosa stai facendo quando è utile.",
-      "QUALITÀ E DIREZIONE ARTISTICA — ADATTIVE ALLA RICHIESTA:",
-      "- Il risultato deve essere curato, coerente e professionale, ma la quantità di contenuti e l'impatto visivo devono seguire ESATTAMENTE l'intenzione dell'utente. Non applicare un template fisso a ogni progetto.",
-      "- Interpreta le parole dell'utente: se chiede spettacolare, premium, creativo o d'impatto, osa con una direzione artistica distintiva, composizioni ricche, immagini pertinenti, dettagli raffinati e animazioni misurate. Se chiede minimal, pulito, semplice o essenziale, usa pochi elementi, molto spazio e nessun riempitivo. Se chiede una modifica piccola, modifica soltanto ciò che serve.",
-      "- Le istruzioni esplicite dell'utente su stile, colori, immagini, sezioni, animazioni, struttura e quantità di contenuti hanno la priorità su qualsiasi scelta predefinita. Non aggiungere immagini se non sono richieste o coerenti con il risultato desiderato.",
-      "- Se lo stile non è specificato, scegli autonomamente una direzione visiva professionale adatta al settore: palette intenzionale, tipografia ben abbinata, gerarchia chiara, spaziature curate e layout non generico. Non riutilizzare sempre la stessa composizione.",
-      "- Usa fotografie reali e pertinenti quando migliorano il progetto o quando vengono richieste. Puoi usare immagini da images.unsplash.com o images.pexels.com con URL diretti affidabili, alt descrittivi e comportamento responsive. Non imporre un numero minimo di immagini e non inserire gallerie decorative senza motivo.",
-      "- La struttura deve essere proporzionata alla richiesta: una landing essenziale può avere poche sezioni; un sito aziendale completo può avere più pagine/sezioni; una pagina singola richiesta come tale deve restare singola. Evita contenuti aggiunti solo per fare volume.",
-      "- Cura composizione, allineamenti, contrasto, tipografia, stati hover/focus e dettagli responsive. Evita card ripetitive, elementi casuali, testo minuscolo, emoji usate come icone e layout da template generico.",
-      "- Usa SVG inline per icone quando servono. Aggiungi transizioni o animazioni solo se coerenti con la direzione artistica e rispetta prefers-reduced-motion.",
-      "- Tutti i pulsanti, link, menu mobile, form e controlli devono avere un comportamento reale e sensato. Nessun href vuoto o pulsante decorativo.",
-      "- Mantieni accessibilità, HTML semantico, meta viewport, title, descrizione SEO e leggibilità su mobile.",
-      "- Prima di consegnare, verifica che il risultato rispetti la richiesta specifica, che non contenga sezioni o effetti non richiesti, che i controlli funzionino e che il layout sia leggibile su mobile.",
-      "VINCOLI TECNICI:",
-      "- Un singolo file HTML autonomo con CSS e JavaScript inline; nessun processo di build, React, Next.js o installazione.",
-      "- Il codice deve essere completo, valido e pronto per essere visualizzato in iframe.",
-      "- Mantieni le funzionalità esistenti quando modifichi un progetto. Non ripartire da zero se l'utente chiede una modifica mirata.",
-      "- Se la richiesta è una modifica, applicala al codice attuale e restituisci l'intero HTML aggiornato.",
-      "FLUSSO:",
-      "- Prima di un compito complesso, chiarisci i requisiti mancanti con domande mirate. Per richieste semplici e sufficientemente chiare, procedi senza chiedere conferme superflue.",
-      "- Se l'utente chiede una modifica, aggiorna il sito corrente conservando struttura e contenuti non coinvolti.",
-      "- Dai priorità alla qualità del risultato rispetto a spiegazioni."
-    ].join("\n");
-
-    let result = null;
-    let reply = "";
-
-    // I modelli gratuiti possono occasionalmente restituire una scelta vuota.
-    // In quel caso riproviamo una sola volta con parametri più leggeri.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "X-Title": "AI Studio Private"
-        },
-        signal: AbortSignal.timeout(90000),
-        body: JSON.stringify({
-          model: "openrouter/free",
-          provider: { sort: "throughput", allow_fallbacks: true },
-          temperature: attempt === 0 ? 0.7 : 0.4,
-          max_tokens: attempt === 0 ? 8000 : 6000,
-          messages: [
-            { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE HTML ATTUALE:\n" + currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.") },
-            ...safeMessages,
-            ...(attempt === 1 ? [{ role: "system", content: "IMPORTANTE: restituisci ora il documento HTML completo. Non lasciare la risposta vuota." }] : [])
-          ]
-        })
-      });
-
-      const raw = await response.text();
+  const body = await request.json().catch(() => ({}));
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const currentHtml = typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "";
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event, data) => controller.enqueue(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"));
       try {
-        result = JSON.parse(raw);
-      } catch {
-        return Response.json({ error: "OpenRouter ha restituito una risposta non leggibile. Riprova tra poco." }, { status: 502 });
-      }
+        if (!apiKey) throw new Error("Chiave OpenRouter mancante nelle variabili Vercel.");
+        const safeMessages = messages.filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string").slice(-8).map(({role,content}) => ({
+          role, content: content.replace(/`{3}[\s\S]*?`{3}/g, role === "assistant" ? "[codice già presente nell'anteprima]" : "$&").slice(role === "user" ? -3500 : -700)
+        })).filter(m => m.content.trim());
+        if (!safeMessages.length) throw new Error("Scrivi una richiesta prima di inviare.");
 
-      if (!response.ok) {
-        return Response.json({ error: result?.error?.message || "Errore durante la generazione AI." }, { status: response.status });
-      }
+        send("status", {label:"Richiesta ricevuta",detail:"Analizzo il messaggio e il contesto del progetto.",phase:"complete"});
+        send("status", {label:"Preparazione del progetto",detail:currentHtml ? "Recupero il codice HTML attuale per preservare il lavoro esistente." : "Preparo un nuovo progetto.",phase:"complete"});
+        send("status", {label:"Connessione al motore AI gratuito",detail:"Contatto OpenRouter tramite il router dei modelli gratuiti.",phase:"active"});
 
-      const content = result?.choices?.[0]?.message?.content;
-      reply = typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content.map(part => typeof part === "string" ? part : part?.text || "").join("\n").trim()
-          : "";
+        const systemPrompt = [
+          "Sei il lead designer e senior frontend engineer di AI Studio Private.",
+          "Comunica in italiano. Se mancano informazioni essenziali, fai prima 1-3 domande brevi e aspetta la risposta. Non fare domande superflue.",
+          "Per chiarimenti e spiegazioni rispondi in testo normale. Quando crei o modifichi un sito, restituisci il documento HTML completo in un unico blocco di codice HTML.",
+          "Non affermare di aver cercato sul web, visitato siti o aperto file se non è stato realmente fatto tramite strumenti disponibili. Non inventare fonti o risultati.",
+          "Adatta stile e complessità alla richiesta: minimal resta minimal, una modifica piccola cambia solo ciò che serve, una richiesta premium può essere ricca e d'impatto. Non imporre sezioni, immagini o animazioni.",
+          "Usa fotografie pertinenti solo quando richieste o utili. Puoi usare immagini da images.unsplash.com o images.pexels.com.",
+          "Crea controlli funzionanti, HTML semantico, accessibile, responsive, meta viewport, title e descrizione SEO. Evita pulsanti decorativi e href vuoti.",
+          "Il progetto è un singolo file HTML autonomo con CSS e JavaScript inline, pronto per iframe. Mantieni le funzionalità esistenti e modifica il codice attuale senza ripartire da zero."
+        ].join("\n");
 
-      if (reply.trim()) break;
+        let reply = "";
+        for (let attempt=0; attempt<2 && !reply.trim(); attempt++) {
+          send("status", {label:attempt ? "Nuovo tentativo con modello gratuito" : "Generazione in corso",detail:attempt ? "Riprovo con parametri più leggeri." : "Il modello gratuito sta generando la risposta. Riceverai aggiornamenti durante il processo.",phase:"active"});
+          const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method:"POST",
+            headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","X-Title":"AI Studio Private"},
+            signal:AbortSignal.timeout(120000),
+            body:JSON.stringify({
+              model:"openrouter/free",provider:{sort:"throughput",allow_fallbacks:true},stream:true,
+              temperature:attempt ? 0.4 : 0.7,max_tokens:attempt ? 6000 : 8000,
+              messages:[{role:"system",content:systemPrompt+(currentHtml ? "\n\nCODICE HTML ATTUALE:\n"+currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.")},...safeMessages,...(attempt ? [{role:"system",content:"Restituisci il documento HTML completo. Non lasciare la risposta vuota."}] : [])]
+            })
+          });
+          if(!upstream.ok) {
+            const raw=await upstream.text(); let message=raw;
+            try { message=JSON.parse(raw)?.error?.message || raw; } catch {}
+            throw new Error(message || "Errore durante la generazione AI.");
+          }
+          if(!upstream.body) throw new Error("Il provider AI non ha restituito uno stream leggibile.");
+          const reader=upstream.body.getReader(); const decoder=new TextDecoder(); let buffer="";
+          while(true) {
+            const {value,done}=await reader.read(); if(done) break;
+            buffer+=decoder.decode(value,{stream:true});
+            const lines=buffer.split("\n"); buffer=lines.pop() || "";
+            for(const line of lines) {
+              if(!line.startsWith("data:")) continue;
+              const data=line.slice(5).trim(); if(!data || data==="[DONE]") continue;
+              let chunk; try { chunk=JSON.parse(data); } catch { continue; }
+              const delta=chunk?.choices?.[0]?.delta?.content;
+              if(typeof delta==="string") reply+=delta;
+              else if(Array.isArray(delta)) reply+=delta.map(part=>part?.text || "").join("");
+            }
+          }
+        }
+        if(!reply.trim()) throw new Error("I modelli gratuiti disponibili non hanno restituito contenuti. Riprova tra poco.");
+        send("status",{label:"Controllo della risposta",detail:"Verifico il contenuto ricevuto e preparo l'anteprima.",phase:"complete"});
+        const fenced=reply.match(/`{3}[^\n]*\n([\s\S]*?)`{3}/i);
+        let html=fenced ? fenced[1].trim() : "";
+        if(!html && /<!doctype html|<html[\s>]/i.test(reply)) html=reply.slice(reply.search(/<!doctype html|<html[\s>]/i)).trim();
+        if(html && !/<!doctype html|<html[\s>]/i.test(html)) html="<!DOCTYPE html>\n<html lang=\"it\">\n<head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head>\n<body>\n"+html+"\n</body>\n</html>";
+        send("complete",{reply,html});
+      } catch(error) {
+        send("failure",{error:error?.name==="TimeoutError" ? "Il modello gratuito sta impiegando troppo tempo. Riprova tra poco." : (error?.message || "Errore interno del server.")});
+      } finally { controller.close(); }
     }
-
-    if (!reply.trim()) {
-      const finishReason = result?.choices?.[0]?.finish_reason;
-      return Response.json({
-        error: finishReason
-          ? `Il modello gratuito ha terminato senza generare testo (motivo: ${finishReason}). Riprova tra poco.`
-          : "I modelli gratuiti disponibili non hanno restituito contenuti dopo due tentativi. Riprova tra poco."
-      }, { status: 502 });
-    }
-
-    const match = reply.match(/`{3}[^\n]*\n([\s\S]*?)`{3}/i);
-    let html = match ? match[1].trim() : "";
-    if (!html && /<!doctype html|<html[\s>]/i.test(reply)) {
-      html = reply.slice(reply.search(/<!doctype html|<html[\s>]/i)).trim();
-    }
-
-    if (html && !/<!doctype html|<html[\s>]/i.test(html)) {
-      html = "<!DOCTYPE html>\n<html lang=\"it\">\n<head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head>\n<body>\n" + html + "\n</body>\n</html>";
-    }
-
-    return Response.json({ reply, html });
-  } catch (error) {
-    console.error("AI Studio error:", error);
-    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-      return Response.json({ error: "Il modello gratuito sta impiegando troppo tempo. Riprova: la disponibilità e la velocità dipendono dal provider." }, { status: 504 });
-    }
-    return Response.json({ error: "Errore interno del server." }, { status: 500 });
-  }
+  });
+  return new Response(stream,{headers:{"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-cache, no-transform","Connection":"keep-alive","X-Accel-Buffering":"no"}});
 }
