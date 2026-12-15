@@ -212,8 +212,8 @@ export default function Home() {
                   <div className="message-avatar"><Sparkles size={14} /></div>
                   <div className="message-body">
                     <div className="message-author">AI Studio</div>
-                    <div className="thinking"><span /><span /><span /> Sto progettando il tuo sito…</div>
-                    <div className="thinking-note">La prima generazione può richiedere qualche minuto con i modelli gratuiti.</div>
+                    <div className="thinking"><span /><span /><span /> Sto analizzando la richiesta e preparando la risposta…</div>
+                    <div className="thinking-note">Se servono dettagli importanti, prima ti farò qualche domanda. Non mostrerò ricerche web che non ho eseguito.</div>
                   </div>
                 </div>
               )}
