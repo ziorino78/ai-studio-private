@@ -12,11 +12,11 @@ export async function POST(request) {
 
     const safeMessages = messages
       .filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
-      .slice(-10)
+      .slice(-8)
       .map(({ role, content }) => ({
         role,
         content: content.replace(/`{3}[\s\S]*?`{3}/g, role === "assistant" ? "[codice già presente nell'anteprima]" : "$&")
-          .slice(role === "user" ? -5000 : -1200)
+          .slice(role === "user" ? -3500 : -700)
       }))
       .filter(m => m.content.trim());
 
@@ -61,12 +61,12 @@ export async function POST(request) {
           "Content-Type": "application/json",
           "X-Title": "AI Studio Private"
         },
-        signal: AbortSignal.timeout(120000),
+        signal: AbortSignal.timeout(90000),
         body: JSON.stringify({
           model: "openrouter/free",
-          provider: { sort: attempt === 0 ? "latency" : "throughput", allow_fallbacks: true },
+          provider: { sort: "throughput", allow_fallbacks: true },
           temperature: attempt === 0 ? 0.7 : 0.4,
-          max_tokens: attempt === 0 ? 10000 : 7000,
+          max_tokens: attempt === 0 ? 8000 : 6000,
           messages: [
             { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE HTML ATTUALE:\n" + currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.") },
             ...safeMessages,
