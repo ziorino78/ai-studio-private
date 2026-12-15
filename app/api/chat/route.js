@@ -28,21 +28,24 @@ export async function POST(request) {
           "Non affermare di aver cercato sul web, visitato siti o aperto file se non è stato realmente fatto tramite strumenti disponibili. Non inventare fonti o risultati.",
           "Adatta stile e complessità alla richiesta: minimal resta minimal, una modifica piccola cambia solo ciò che serve, una richiesta premium può essere ricca e d'impatto. Non imporre sezioni, immagini o animazioni.",
           "Usa fotografie pertinenti solo quando richieste o utili. Puoi usare immagini da images.unsplash.com o images.pexels.com.",
-          "Crea controlli funzionanti, HTML semantico, accessibile, responsive, meta viewport, title e descrizione SEO. Evita pulsanti decorativi e href vuoti.",
+          "Crea controlli funzionanti, HTML semantico, accessibile, responsive, meta viewport, title e descrizione SEO. Evita pulsanti decorativi, href vuoti, link finti e funzioni non implementate.",
+          "L'anteprima esegue un singolo documento HTML dentro un iframe: NON usare link interni verso /about, /contatti, pagine .html o percorsi relativi che uscirebbero dall'anteprima. Per la navigazione interna usa solo link hash (#servizi, #contatti) verso ID realmente presenti.",
+          "Se l'utente chiede più pagine, crea una vera esperienza multi-view nello stesso documento: viste distinte con ID, navigazione hash, gestione di popstate/hashchange, pulsanti indietro e avanti e contenuto specifico per ogni vista. Non simulare pagine con link che portano a pagine inesistenti.",
+          "Prima di consegnare verifica ogni link interno, ogni pulsante, ogni form e ogni voce del menu. Tutti devono avere una destinazione o un comportamento funzionante. Controlla anche mobile e console-friendly JavaScript.",
           "Il progetto è un singolo file HTML autonomo con CSS e JavaScript inline, pronto per iframe. Mantieni le funzionalità esistenti e modifica il codice attuale senza ripartire da zero."
         ].join("\n");
 
         let reply = "";
-        for (let attempt=0; attempt<2 && !reply.trim(); attempt++) {
-          send("status", {label:attempt ? "Nuovo tentativo con modello gratuito" : "Generazione in corso",detail:attempt ? "Riprovo con parametri più leggeri." : "Il modello gratuito sta generando la risposta. Riceverai aggiornamenti durante il processo.",phase:"active"});
+        {
+          send("status", {label:"Generazione in corso",detail:"Il modello gratuito sta generando la risposta. Riceverai aggiornamenti mentre arrivano i contenuti.",phase:"active"});
           const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method:"POST",
             headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","X-Title":"AI Studio Private"},
-            signal:AbortSignal.timeout(120000),
+            signal:AbortSignal.timeout(75000),
             body:JSON.stringify({
               model:"openrouter/free",provider:{sort:"throughput",allow_fallbacks:true},stream:true,
-              temperature:attempt ? 0.4 : 0.7,max_tokens:attempt ? 6000 : 8000,
-              messages:[{role:"system",content:systemPrompt+(currentHtml ? "\n\nCODICE HTML ATTUALE:\n"+currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.")},...safeMessages,...(attempt ? [{role:"system",content:"Restituisci il documento HTML completo. Non lasciare la risposta vuota."}] : [])]
+              temperature:0.55,max_tokens:6000,
+              messages:[{role:"system",content:systemPrompt+(currentHtml ? "\n\nCODICE HTML ATTUALE:\n"+currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo.")},...safeMessages]
             })
           });
           if(!upstream.ok) {
@@ -52,6 +55,7 @@ export async function POST(request) {
           }
           if(!upstream.body) throw new Error("Il provider AI non ha restituito uno stream leggibile.");
           const reader=upstream.body.getReader(); const decoder=new TextDecoder(); let buffer="";
+          let receivedChunks=0; let lastProgressAt=Date.now();
           while(true) {
             const {value,done}=await reader.read(); if(done) break;
             buffer+=decoder.decode(value,{stream:true});
@@ -61,8 +65,16 @@ export async function POST(request) {
               const data=line.slice(5).trim(); if(!data || data==="[DONE]") continue;
               let chunk; try { chunk=JSON.parse(data); } catch { continue; }
               const delta=chunk?.choices?.[0]?.delta?.content;
-              if(typeof delta==="string") reply+=delta;
-              else if(Array.isArray(delta)) reply+=delta.map(part=>part?.text || "").join("");
+              if(typeof delta==="string" && delta) {
+                reply+=delta; receivedChunks++;
+                if(receivedChunks % 20 === 0 || Date.now()-lastProgressAt > 2500) {
+                  send("status",{label:"Generazione del sito",detail:"Il modello sta producendo il codice ("+receivedChunks+" blocchi ricevuti).",phase:"active"});
+                  lastProgressAt=Date.now();
+                }
+              } else if(Array.isArray(delta)) {
+                const part=delta.map(item=>item?.text || "").join("");
+                if(part) { reply+=part; receivedChunks++; }
+              }
             }
           }
         }
