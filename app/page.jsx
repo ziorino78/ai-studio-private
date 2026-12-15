@@ -19,6 +19,9 @@ export default function Home() {
   const [device, setDevice] = useState("desktop");
   const [copied, setCopied] = useState(false);
   const [projectName, setProjectName] = useState("Nuovo progetto");
+  const [projects, setProjects] = useState([]);
+  const [activeProjectId, setActiveProjectId] = useState("");
+  const [showProjects, setShowProjects] = useState(false);
   const [saveState, setSaveState] = useState("Caricamento…");
   const hydratedRef = useRef(false);
   const endRef = useRef(null);
@@ -29,15 +32,26 @@ export default function Home() {
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem("ai-studio-private-workspace-v1");
-      if (saved) {
-        const project = JSON.parse(saved);
-        if (Array.isArray(project.messages)) setMessages(project.messages);
-        if (typeof project.html === "string") setHtml(project.html);
-        if (typeof project.projectName === "string") setProjectName(project.projectName);
+      const rawLibrary = localStorage.getItem("ai-studio-private-projects-v1");
+      let library = rawLibrary ? JSON.parse(rawLibrary) : [];
+      if (!Array.isArray(library)) library = [];
+      if (!library.length) {
+        const legacyRaw = localStorage.getItem("ai-studio-private-workspace-v1");
+        const legacy = legacyRaw ? JSON.parse(legacyRaw) : null;
+        if (legacy && (legacy.html || legacy.messages?.length)) {
+          library = [{ id: "project-" + Date.now(), name: legacy.projectName || "Progetto importato", html: legacy.html || "", messages: legacy.messages || [], updatedAt: new Date().toISOString() }];
+        }
       }
+      if (!library.length) library = [{ id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() }];
+      setProjects(library);
+      const active = library[0];
+      setActiveProjectId(active.id);
+      setMessages(Array.isArray(active.messages) ? active.messages : []);
+      setHtml(typeof active.html === "string" ? active.html : "");
+      setProjectName(active.name || "Nuovo progetto");
     } catch {
-      localStorage.removeItem("ai-studio-private-workspace-v1");
+      const starter = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
+      setProjects([starter]); setActiveProjectId(starter.id);
     } finally {
       hydratedRef.current = true;
       setSaveState("Salvato");
@@ -45,14 +59,20 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!hydratedRef.current) return;
+    if (!hydratedRef.current || !activeProjectId) return;
     try {
-      localStorage.setItem("ai-studio-private-workspace-v1", JSON.stringify({ messages, html, projectName }));
-      setSaveState("Salvato");
+      setProjects(previous => {
+        const current = { id: activeProjectId, name: projectName, html, messages, updatedAt: new Date().toISOString() };
+        const exists = previous.some(project => project.id === activeProjectId);
+        const next = exists ? previous.map(project => project.id === activeProjectId ? current : project) : [current, ...previous];
+        localStorage.setItem("ai-studio-private-projects-v1", JSON.stringify(next));
+        setSaveState("Salvato");
+        return next;
+      });
     } catch {
       setSaveState("Salvataggio non disponibile");
     }
-  }, [messages, html, projectName]);
+  }, [messages, html, projectName, activeProjectId]);
 
   function extractHTML(reply) {
     const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
@@ -111,11 +131,39 @@ export default function Home() {
 
   function newProject() {
     if (loading) return;
+    const project = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
+    setProjects(previous => [project, ...previous]);
+    setActiveProjectId(project.id);
     setMessages([]);
     setHtml("");
     setPrompt("");
     setTab("Preview");
     setProjectName("Nuovo progetto");
+    setShowProjects(false);
+  }
+
+  function openProject(project) {
+    if (loading || !project) return;
+    setActiveProjectId(project.id);
+    setMessages(Array.isArray(project.messages) ? project.messages : []);
+    setHtml(project.html || "");
+    setProjectName(project.name || "Progetto senza nome");
+    setPrompt("");
+    setTab("Preview");
+    setShowProjects(false);
+  }
+
+  function deleteProject(id) {
+    const remaining = projects.filter(project => project.id !== id);
+    if (!remaining.length) {
+      const starter = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
+      setProjects([starter]); setActiveProjectId(starter.id);
+      setMessages([]); setHtml(""); setProjectName(starter.name);
+    } else {
+      setProjects(remaining);
+      localStorage.setItem("ai-studio-private-projects-v1", JSON.stringify(remaining));
+      if (id === activeProjectId) openProject(remaining[0]);
+    }
   }
 
   async function copyCode() {
@@ -148,7 +196,7 @@ export default function Home() {
       <aside className="icon-rail">
         <div className="brand-mark"><Sparkles size={19} /></div>
         <button className="rail-button active" title="Builder"><MessageSquare size={18} /></button>
-        <button className="rail-button" title="Progetti"><FolderOpen size={18} /></button>
+        <button className="rail-button" title="Progetti salvati" onClick={() => setShowProjects(true)}><FolderOpen size={18} /></button>
         <div className="rail-spacer" />
         <button className="rail-button" title="Impostazioni"><Settings2 size={18} /></button>
         <div className="avatar">A</div>
@@ -159,7 +207,7 @@ export default function Home() {
           <div className="top-left">
             <div className="brand-name"><span className="brand-dot"><Sparkles size={13} /></span> AI Studio <span className="private-tag">PRIVATE</span></div>
             <span className="crumb">/</span>
-            <button className="project-select">{projectName} <ChevronDown size={14} /></button>
+            <button className="project-select" onClick={() => setShowProjects(true)}>{projectName} <ChevronDown size={14} /></button>
           </div>
           <div className="top-actions">
             <div className="saved-state"><span /> {saveState}</div>
@@ -309,6 +357,49 @@ export default function Home() {
         </div>
       </section>
 
+      {showProjects && (
+        <div className="library-backdrop" onClick={() => setShowProjects(false)}>
+          <section className="library-modal" role="dialog" aria-modal="true" aria-label="Raccolta progetti" onClick={event => event.stopPropagation()}>
+            <div className="library-header">
+              <div><span className="eyebrow">LA TUA RACCOLTA</span><h2>Progetti salvati</h2><p>I tuoi siti restano salvati in questo browser.</p></div>
+              <button className="library-close" onClick={() => setShowProjects(false)}>×</button>
+            </div>
+            <button className="library-new" onClick={newProject}><Plus size={16}/> Crea un nuovo progetto</button>
+            <div className="library-list">
+              {projects.slice().sort((a,b) => new Date(b.updatedAt || 0)-new Date(a.updatedAt || 0)).map(project => (
+                <div className={"library-item " + (project.id === activeProjectId ? "current" : "")} key={project.id}>
+                  <button className="library-open" onClick={() => openProject(project)}>
+                    <span className="library-thumb"><Globe size={18}/></span>
+                    <span className="library-info"><b>{project.name || "Progetto senza nome"}</b><small>{project.html ? "Sito pronto" : "Bozza"} · {new Date(project.updatedAt || Date.now()).toLocaleDateString("it-IT")}</small></span>
+                    {project.id === activeProjectId && <span className="library-current">Aperto</span>}
+                  </button>
+                  <button className="library-delete" title="Elimina progetto" onClick={() => deleteProject(project.id)}>×</button>
+                </div>
+              ))}
+            </div>
+            <div className="library-foot">Salvataggio automatico attivo · Solo su questo browser e dispositivo</div>
+          </section>
+        </div>
+      )}
+        .library-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: #050509b8; backdrop-filter: blur(8px); }
+        .library-modal { width: min(560px, 100%); max-height: min(680px, 90vh); overflow: auto; padding: 22px; border: 1px solid #373342; border-radius: 17px; background: #14141c; color: #eeeef4; box-shadow: 0 25px 100px #0009; }
+        .library-header { display: flex; justify-content: space-between; gap: 16px; }
+        .library-header h2 { margin: 8px 0 5px; font-size: 21px; letter-spacing: -.5px; }
+        .library-header p { margin: 0; color: #888895; font-size: 11px; }
+        .library-close, .library-delete { border: 0; background: transparent; color: #8d8d9a; cursor: pointer; font-size: 23px; }
+        .library-new { width: 100%; margin: 19px 0 12px; height: 42px; display: flex; justify-content: center; align-items: center; gap: 8px; border: 1px solid #7359c6; border-radius: 10px; background: #342653; color: #eee9ff; font-size: 12px; font-weight: 700; cursor: pointer; }
+        .library-list { display: grid; gap: 7px; }
+        .library-item { display: flex; align-items: center; gap: 8px; padding: 7px; border: 1px solid #2b2b36; border-radius: 10px; background: #191a22; }
+        .library-item.current { border-color: #7259bd; background: #211d2d; }
+        .library-open { min-width: 0; flex: 1; display: flex; align-items: center; gap: 11px; padding: 3px; border: 0; text-align: left; background: transparent; color: inherit; cursor: pointer; }
+        .library-thumb { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 8px; color: #c4b1ff; background: #302544; }
+        .library-info { min-width: 0; display: grid; gap: 4px; }
+        .library-info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+        .library-info small, .library-foot { color: #858592; font-size: 10px; }
+        .library-current { color: #bda9ff; font-size: 10px; }
+        .library-delete { width: 30px; height: 30px; border-radius: 7px; font-size: 19px; }
+        .library-delete:hover { color: #ff8e9a; background: #42232b; }
+        .library-foot { margin-top: 15px; padding-top: 13px; border-top: 1px solid #2a2a34; }
       <style jsx global>{`
         * { box-sizing: border-box; }
         html, body { margin: 0; min-height: 100%; background: #0b0c10; }
