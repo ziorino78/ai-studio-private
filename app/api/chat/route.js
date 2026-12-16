@@ -146,8 +146,15 @@ export async function POST(request) {
                   throw new Error("OpenRouter ha interrotto la generazione (finish_reason: error).");
                 }
                 const delta = choice?.delta?.content;
-                if (typeof delta === "string") deltaText += delta;
-                else if (Array.isArray(delta)) deltaText += delta.map(x => x?.text || "").join("");
+                let incomingText = "";
+                if (typeof delta === "string") incomingText = delta;
+                else if (Array.isArray(delta)) incomingText = delta.map(x => x?.text || "").join("");
+                if (incomingText) {
+                  deltaText += incomingText;
+                  // Invia i caratteri al browser appena arrivano, senza attendere
+                  // che il modello termini l'intera fase.
+                  send("chunk", { text: incomingText });
+                }
                 if (Date.now() - lastProgressAt > 2500) {
                   send("status", {
                     label: "Sto scrivendo il sito",
