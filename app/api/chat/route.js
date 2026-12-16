@@ -71,20 +71,21 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // Due tentativi brevi rientrano nel limite Vercel di 60 secondi.
-        // Se arriva del testo prima del timeout, lo conserviamo e continuiamo
-        // nella fase successiva senza perdere il codice già ricevuto.
-        for (let attempt = 1; attempt <= 2; attempt++) {
+        // Una singola fase può usare quasi tutto il limite server di 60 secondi.
+        // Evitiamo due tentativi brevi che consumano il tempo senza lasciare
+        // al modello gratuito abbastanza tempo per iniziare a rispondere.
+        // Se arriva testo prima del timeout, lo conserviamo e proseguiamo.
+        for (let attempt = 1; attempt <= 1; attempt++) {
           send("status", {
-            label: attempt === 1 ? "Contatto il modello AI" : "Secondo tentativo automatico",
-            detail: attempt === 1 ? "Attendo la risposta del modello gratuito." : "Il primo instradamento non ha prodotto codice: provo un percorso alternativo.",
+            label: "Contatto il modello AI",
+            detail: "Lascio al modello gratuito fino a 52 secondi per iniziare e produrre codice.",
             phase: "active"
           });
           try {
             const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
               method: "POST",
               headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-              signal: AbortSignal.timeout(23000),
+              signal: AbortSignal.timeout(52000),
               body: JSON.stringify({
                 model: "openrouter/free",
                 provider: { sort: attempt === 1 ? "throughput" : "price", allow_fallbacks: true },
@@ -172,7 +173,7 @@ export async function POST(request) {
 
         if (!deltaText.trim()) {
           const detail = String(lastProviderError || "risposta vuota").slice(0, 500);
-          throw new Error("OpenRouter non ha restituito codice dopo 2 tentativi automatici. Dettaglio: " + detail);
+          throw new Error("OpenRouter non ha restituito codice. Dettaglio: " + detail);
         }
 
         const fullReply = previous + deltaText;
@@ -189,7 +190,7 @@ export async function POST(request) {
         });
       } catch (error) {
         const message = error?.name === "TimeoutError"
-          ? "Questa fase del modello gratuito ha superato 48 secondi. Il progetto può essere continuato con un'altra richiesta: riprova."
+          ? "Il modello gratuito non ha prodotto una risposta entro 52 secondi. Il codice già ricevuto viene conservato: riprova per continuare."
           : (error?.message || "Errore interno del server.");
         send("failure", { error: message });
       } finally {
