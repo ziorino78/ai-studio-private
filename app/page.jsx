@@ -94,32 +94,64 @@ export default function Home() {
     };
     if (!html && projectName === "Nuovo progetto") setProjectName(text.length > 34 ? text.slice(0, 34) + "…" : text);
     try {
-      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: updated, currentHtml: html }) });
-      if (!response.ok || !response.body) {
-        const raw = await response.text(); let msg = raw;
-        try { msg = JSON.parse(raw).error || raw; } catch {}
-        throw new Error(msg || "Impossibile avviare il flusso di lavoro.");
-      }
-      const reader = response.body.getReader(); const decoder = new TextDecoder();
-      let buffer = ""; let result = null;
-      while (true) {
-        const { value, done } = await reader.read(); if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split("\n\n"); buffer = events.pop() || "";
-        for (const rawEvent of events) {
-          const lines = rawEvent.split("\n");
-          const name = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
-          const dataLine = lines.find(line => line.startsWith("data:"))?.slice(5).trim();
-          if (!dataLine) continue;
-          let payload; try { payload = JSON.parse(dataLine); } catch { continue; }
-          if (name === "status") pushActivity(payload);
-          if (name === "complete") result = payload;
-          if (name === "failure") throw new Error(payload.error || "Operazione non completata.");
+      let continuationText = "";
+      let result = null;
+      const maxParts = 6;
+      for (let part = 0; part < maxParts; part++) {
+        pushActivity({
+          label: part === 0 ? "Avvio generazione" : "Completamento parte " + (part + 1),
+          detail: part === 0
+            ? "La generazione è suddivisa in richieste brevi per evitare il limite di tempo del server."
+            : "Conservo il codice già prodotto e chiedo al modello di continuare esattamente dal punto raggiunto.",
+          phase: "active"
+        });
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: updated, currentHtml: html, continuationText })
+        });
+        if (!response.ok || !response.body) {
+          const raw = await response.text(); let msg = raw;
+          try { msg = JSON.parse(raw).error || raw; } catch {}
+          throw new Error(msg || "Impossibile avviare la fase di generazione.");
         }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let phaseResult = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split("\n\n");
+          buffer = events.pop() || "";
+          for (const rawEvent of events) {
+            const lines = rawEvent.split("\n");
+            const name = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+            const dataLine = lines.find(line => line.startsWith("data:"))?.slice(5).trim();
+            if (!dataLine) continue;
+            let payload;
+            try { payload = JSON.parse(dataLine); } catch { continue; }
+            if (name === "status") pushActivity(payload);
+            if (name === "complete") phaseResult = payload;
+            if (name === "failure") throw new Error(payload.error || "Operazione non completata.");
+          }
+        }
+        if (!phaseResult) throw new Error("La connessione è terminata prima della risposta della fase " + (part + 1) + ".");
+        result = phaseResult;
+        if (phaseResult.partial) {
+          continuationText = phaseResult.reply || "";
+          if (!continuationText) throw new Error("Il modello ha segnalato una risposta incompleta ma non ha restituito il codice da continuare.");
+          continue;
+        }
+        break;
       }
-      if (!result) throw new Error("La connessione è terminata prima della risposta finale.");
+      if (!result) throw new Error("Non è stato ricevuto alcun risultato.");
+      if (result.partial || (continuationText && !result.html && result.reply === continuationText)) {
+        throw new Error("Il sito è molto lungo e non è stato completato entro 6 fasi. Il codice parziale è stato conservato nella sessione: riprova chiedendo di completare il progetto in modo più compatto.");
+      }
       if (result.html) {
-        pushActivity({ label: "Aggiornamento dell'anteprima", detail: "Il codice è pronto: aggiorno il sito visualizzato.", phase: "complete" });
+        pushActivity({ label: "Controllo completato", detail: "Documento HTML completo: aggiorno l'anteprima.", phase: "complete" });
         setHtml(result.html); setTab("Preview");
         setMessages([...updated, { role: "assistant", content: html ? "Modifica applicata. L'anteprima è stata aggiornata." : "Il tuo primo sito è pronto. Puoi visualizzarlo qui e chiedermi tutte le modifiche che vuoi.", activity: [...activityLog] }]);
       } else {
