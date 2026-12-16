@@ -4,12 +4,12 @@ export const maxDuration = 60;
 const encoder = new TextEncoder();
 
 function extractHtml(reply) {
-  const match = reply.match(/`{3}[^\n]*\n([\s\S]*?)`{3}/i);
-  let html = match ? match[1].trim() : "";
-  if (!html && /<!doctype html|<html[\s>]/i.test(reply)) {
-    html = reply.slice(reply.search(/<!doctype html|<html[\s>]/i)).trim();
-  }
-  return html;
+  let html = String(reply || "").trim();
+  html = html.replace(/^\`{3}(?:html)?\s*/i, "");
+  html = html.replace(/\s*\`{3}\s*$/i, "");
+  if (!/<!doctype html|<html[\s>]/i.test(html)) return "";
+  const start = html.search(/<!doctype html|<html[\s>]/i);
+  return html.slice(start).trim();
 }
 
 function isCompleteHtml(html) {
