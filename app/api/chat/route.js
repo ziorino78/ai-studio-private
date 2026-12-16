@@ -91,7 +91,7 @@ export async function POST(request) {
           const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-            signal: AbortSignal.timeout(Math.max(5000, Math.min(continuation ? 45000 : 220000, remainingMs - 5000))),
+            signal: AbortSignal.timeout(Math.max(5000, Math.min(continuation ? 15000 : 270000, remainingMs - 5000))),
             body: JSON.stringify({
               model: "openrouter/free",
               provider: { sort: "throughput", allow_fallbacks: true },
