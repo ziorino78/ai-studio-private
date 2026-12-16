@@ -66,14 +66,17 @@ export async function POST(request) {
         let reply = "";
         let finishReason = "";
         const maxPasses = 3;
+        const generationDeadline = Date.now() + 285000;
 
         for (let pass = 0; pass < maxPasses; pass++) {
-          const continuation = pass > 0;
+          const continuation = pass > 0 && Boolean(reply.trim());
+          const remainingMs = generationDeadline - Date.now();
+          if (remainingMs < 8000) throw new Error("Ho raggiunto il limite massimo di 5 minuti del server. Il modello non ha completato il sito in tempo: riprova, oppure chiedi una versione più compatta.");
           send("status", {
-            label: continuation ? "Completamento automatico del sito" : "Generazione in corso",
+            label: continuation ? "Completamento automatico del sito" : (pass > 0 ? "Nuovo tentativo di connessione AI" : "Generazione in corso"),
             detail: continuation
               ? "La prima risposta era incompleta: continuo automaticamente il codice senza perdere le parti già generate."
-              : "Il modello gratuito sta creando il sito. Controllo anche che il documento venga completato.",
+              : (pass > 0 ? "Il provider gratuito non ha restituito contenuti: riprovo automaticamente con il tempo ancora disponibile." : "Il modello può impiegare fino a diversi minuti per completare il sito. Non chiudere questa pagina."),
             phase: "active"
           });
 
@@ -88,13 +91,13 @@ export async function POST(request) {
           const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-            signal: AbortSignal.timeout(85000),
+            signal: AbortSignal.timeout(Math.max(5000, Math.min(continuation ? 45000 : 220000, remainingMs - 5000))),
             body: JSON.stringify({
               model: "openrouter/free",
               provider: { sort: "throughput", allow_fallbacks: true },
               stream: true,
               temperature: 0.35,
-              max_tokens: 6000,
+              max_tokens: 8000,
               messages: [
                 { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE HTML ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nNon esiste ancora un progetto. Crea un sito nuovo completo.") },
                 ...conversation
@@ -145,6 +148,13 @@ export async function POST(request) {
             }
           }
 
+          if (!reply.trim()) {
+            if (pass < maxPasses - 1) {
+              await new Promise(resolve => setTimeout(resolve, 1500));
+              continue;
+            }
+            throw new Error("I modelli gratuiti disponibili hanno risposto senza contenuti anche dopo vari tentativi. Può essere un momento di sovraccarico di OpenRouter: riprova tra poco.");
+          }
           const htmlSoFar = extractHtml(reply);
           if (!htmlSoFar || isCompleteHtml(htmlSoFar)) break;
           if (pass === maxPasses - 1) {
@@ -161,7 +171,7 @@ export async function POST(request) {
         send("status", { label: "Controllo completato", detail: html ? "Documento HTML completo: pronto per l'anteprima." : "Risposta testuale pronta.", phase: "complete" });
         send("complete", { reply, html });
       } catch (error) {
-        send("failure", { error: error?.name === "TimeoutError" ? "Il modello gratuito sta impiegando troppo tempo. Riprova tra poco." : (error?.message || "Errore interno del server.") });
+        send("failure", { error: error?.name === "TimeoutError" ? "Il modello gratuito ha superato il tempo disponibile (fino a circa 5 minuti). Riprova: il server ha mantenuto aperta la richiesta il più a lungo possibile." : (error?.message || "Errore interno del server.") });
       } finally {
         controller.close();
       }
