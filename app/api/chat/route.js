@@ -71,47 +71,63 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // Una singola fase può usare quasi tutto il limite server di 60 secondi.
-        // Evitiamo due tentativi brevi che consumano il tempo senza lasciare
-        // al modello gratuito abbastanza tempo per iniziare a rispondere.
-        // Se arriva testo prima del timeout, lo conserviamo e proseguiamo.
-        for (let attempt = 1; attempt <= 1; attempt++) {
+        // Due motori indipendenti: Gemini diretto (se configurato) e OpenRouter.
+        // Ogni tentativo resta breve per lasciare tempo al fallback nello stesso invio.
+        const providers = [];
+        if (process.env.GEMINI_API_KEY) providers.push({ name: "Gemini", kind: "gemini" });
+        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter" });
+        if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
+
+        for (const provider of providers) {
+          if (deltaText.trim()) break;
           send("status", {
-            label: "Contatto il modello AI",
-            detail: "Lascio al modello gratuito fino a 52 secondi per iniziare e produrre codice.",
+            label: provider.name === "Gemini" ? "Avvio Gemini" : "Passaggio a OpenRouter",
+            detail: provider.name === "Gemini" ? "Sto usando il motore Gemini direttamente, senza passare da OpenRouter." : "Il primo motore non ha prodotto codice: provo automaticamente il motore alternativo.",
             phase: "active"
           });
           try {
-            const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-              method: "POST",
-              headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-              signal: AbortSignal.timeout(52000),
-              body: JSON.stringify({
-                model: "openrouter/free",
-                provider: { sort: attempt === 1 ? "throughput" : "price", allow_fallbacks: true },
-                stream: true,
-                temperature: 0.25,
-                max_tokens: 8000,
-                messages: [
-                  { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
-                  ...conversation
-                ]
-              })
-            });
+            let upstream;
+            if (provider.kind === "gemini") {
+              const contents = conversation.map(m => ({
+                role: m.role === "assistant" ? "model" : "user",
+                parts: [{ text: m.content }]
+              }));
+              upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(24000),
+                body: JSON.stringify({
+                  systemInstruction: { parts: [{ text: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") }] },
+                  contents,
+                  generationConfig: { temperature: 0.25, maxOutputTokens: 8000 }
+                })
+              });
+            } else {
+              upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                method: "POST",
+                headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
+                signal: AbortSignal.timeout(24000),
+                body: JSON.stringify({
+                  model: "openrouter/free",
+                  provider: { sort: "throughput", allow_fallbacks: true },
+                  stream: true,
+                  temperature: 0.25,
+                  max_tokens: 8000,
+                  messages: [
+                    { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
+                    ...conversation
+                  ]
+                })
+              });
+            }
 
             if (!upstream.ok) {
               const raw = await upstream.text();
               let message = raw;
-              try { message = JSON.parse(raw)?.error?.message || raw; } catch {}
-              lastProviderError = message || ("Errore provider HTTP " + upstream.status);
-              if (attempt < 2 && (upstream.status === 429 || upstream.status >= 500)) continue;
-              throw new Error(lastProviderError);
+              try { message = JSON.parse(raw)?.error?.message || JSON.parse(raw)?.message || raw; } catch {}
+              throw new Error(provider.name + " HTTP " + upstream.status + ": " + String(message).slice(0, 350));
             }
-            if (!upstream.body) {
-              lastProviderError = "Il provider AI non ha restituito uno stream leggibile.";
-              if (attempt < 2) continue;
-              throw new Error(lastProviderError);
-            }
+            if (!upstream.body) throw new Error(provider.name + " non ha restituito uno stream leggibile.");
 
             const reader = upstream.body.getReader();
             const decoder = new TextDecoder();
@@ -127,60 +143,53 @@ export async function POST(request) {
                 if (!line.startsWith("data:")) continue;
                 const data = line.slice(5).trim();
                 if (!data || data === "[DONE]") continue;
-                let chunk;
-                try { chunk = JSON.parse(data); } catch { continue; }
+                let packet;
+                try { packet = JSON.parse(data); } catch { continue; }
 
-                // OpenRouter can return HTTP 200 and report provider failures
-                // inside the SSE stream. Never silently discard these errors.
-                const streamError = chunk?.error || chunk?.choices?.[0]?.error;
-                if (streamError) {
-                  const detail = typeof streamError === "string"
-                    ? streamError
-                    : (streamError.message || JSON.stringify(streamError));
-                  throw new Error("OpenRouter: " + String(detail).slice(0, 500));
-                }
-
-                const choice = chunk?.choices?.[0];
-                if (choice?.finish_reason) finishReason = choice.finish_reason;
-                if (finishReason === "error") {
-                  throw new Error("OpenRouter ha interrotto la generazione (finish_reason: error).");
-                }
-                const delta = choice?.delta?.content;
                 let incomingText = "";
-                if (typeof delta === "string") incomingText = delta;
-                else if (Array.isArray(delta)) incomingText = delta.map(x => x?.text || "").join("");
+                if (provider.kind === "gemini") {
+                  const candidate = packet?.candidates?.[0];
+                  if (candidate?.finishReason) finishReason = candidate.finishReason;
+                  incomingText = (candidate?.content?.parts || []).map(part => part?.text || "").join("");
+                  if (packet?.error) throw new Error(packet.error.message || JSON.stringify(packet.error));
+                } else {
+                  const streamError = packet?.error || packet?.choices?.[0]?.error;
+                  if (streamError) {
+                    const detail = typeof streamError === "string" ? streamError : (streamError.message || JSON.stringify(streamError));
+                    throw new Error(detail);
+                  }
+                  const choice = packet?.choices?.[0];
+                  if (choice?.finish_reason) finishReason = choice.finish_reason;
+                  if (finishReason === "error") throw new Error("OpenRouter ha interrotto la generazione.");
+                  const delta = choice?.delta?.content;
+                  if (typeof delta === "string") incomingText = delta;
+                  else if (Array.isArray(delta)) incomingText = delta.map(x => x?.text || "").join("");
+                }
+
                 if (incomingText) {
                   deltaText += incomingText;
-                  // Invia i caratteri al browser appena arrivano, senza attendere
-                  // che il modello termini l'intera fase.
                   send("chunk", { text: incomingText });
                 }
-                if (Date.now() - lastProgressAt > 2500) {
+                if (Date.now() - lastProgressAt > 1800) {
                   send("status", {
                     label: "Sto scrivendo il sito",
-                    detail: "Ricevuti " + (previous.length + deltaText.length).toLocaleString("it-IT") + " caratteri di codice.",
+                    detail: "Motore: " + provider.name + " · " + (previous.length + deltaText.length).toLocaleString("it-IT") + " caratteri ricevuti.",
                     phase: "active"
                   });
                   lastProgressAt = Date.now();
                 }
               }
             }
+            if (!deltaText.trim()) lastProviderError = provider.name + " ha restituito una risposta vuota.";
+          } catch (providerError) {
+            lastProviderError = provider.name + ": " + (providerError?.message || "errore durante la generazione");
+            timedOut = providerError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
             if (deltaText.trim()) break;
-            lastProviderError = "Il provider gratuito ha restituito una risposta vuota.";
-          } catch (attemptError) {
-            lastProviderError = attemptError?.message || "Errore durante la richiesta al modello.";
-            if (deltaText.trim()) {
-              timedOut = attemptError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
-              break;
-            }
-            if (attempt < 2) continue;
-            throw attemptError;
           }
         }
 
         if (!deltaText.trim()) {
-          const detail = String(lastProviderError || "risposta vuota").slice(0, 500);
-          throw new Error("OpenRouter non ha restituito codice. Dettaglio: " + detail);
+          throw new Error("Nessun motore AI ha restituito codice. " + String(lastProviderError || "Risposta vuota").slice(0, 500));
         }
 
         const fullReply = previous + deltaText;
