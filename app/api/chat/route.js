@@ -76,7 +76,7 @@ export async function POST(request) {
             label: continuation ? "Completamento automatico del sito" : (pass > 0 ? "Nuovo tentativo di connessione AI" : "Generazione in corso"),
             detail: continuation
               ? "La prima risposta era incompleta: continuo automaticamente il codice senza perdere le parti già generate."
-              : (pass > 0 ? "Il provider gratuito non ha restituito contenuti: riprovo automaticamente con il tempo ancora disponibile." : "Il modello può impiegare fino a diversi minuti per completare il sito. Non chiudere questa pagina."),
+              : (pass > 0 ? "Il provider gratuito non ha restituito contenuti: riprovo automaticamente con il tempo ancora disponibile." : "Il modello può impiegare fino a quasi 5 minuti, inclusi i passaggi automatici di completamento. Non chiudere questa pagina."),
             phase: "active"
           });
 
@@ -91,7 +91,7 @@ export async function POST(request) {
           const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-            signal: AbortSignal.timeout(Math.max(5000, Math.min(continuation ? 15000 : 270000, remainingMs - 5000))),
+            signal: AbortSignal.timeout(Math.max(5000, Math.min(continuation ? 55000 : 165000, remainingMs - 5000))),
             body: JSON.stringify({
               model: "openrouter/free",
               provider: { sort: "throughput", allow_fallbacks: true },
