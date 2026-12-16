@@ -128,8 +128,22 @@ export async function POST(request) {
                 if (!data || data === "[DONE]") continue;
                 let chunk;
                 try { chunk = JSON.parse(data); } catch { continue; }
+
+                // OpenRouter can return HTTP 200 and report provider failures
+                // inside the SSE stream. Never silently discard these errors.
+                const streamError = chunk?.error || chunk?.choices?.[0]?.error;
+                if (streamError) {
+                  const detail = typeof streamError === "string"
+                    ? streamError
+                    : (streamError.message || JSON.stringify(streamError));
+                  throw new Error("OpenRouter: " + String(detail).slice(0, 500));
+                }
+
                 const choice = chunk?.choices?.[0];
                 if (choice?.finish_reason) finishReason = choice.finish_reason;
+                if (finishReason === "error") {
+                  throw new Error("OpenRouter ha interrotto la generazione (finish_reason: error).");
+                }
                 const delta = choice?.delta?.content;
                 if (typeof delta === "string") deltaText += delta;
                 else if (Array.isArray(delta)) deltaText += delta.map(x => x?.text || "").join("");
@@ -157,7 +171,8 @@ export async function POST(request) {
         }
 
         if (!deltaText.trim()) {
-          throw new Error("Il modello gratuito non ha restituito codice dopo 2 tentativi automatici. Riprova: " + lastProviderError);
+          const detail = String(lastProviderError || "risposta vuota").slice(0, 500);
+          throw new Error("OpenRouter non ha restituito codice dopo 2 tentativi automatici. Dettaglio: " + detail);
         }
 
         const fullReply = previous + deltaText;
