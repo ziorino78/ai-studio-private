@@ -96,10 +96,10 @@ export default function Home() {
     try {
       let continuationText = "";
       let result = null;
-      const maxParts = 6;
+      const maxParts = 24;
       for (let part = 0; part < maxParts; part++) {
         pushActivity({
-          label: part === 0 ? "Avvio generazione" : "Completamento parte " + (part + 1),
+          label: part === 0 ? "Avvio generazione" : "Completamento fase " + (part + 1) + " di " + maxParts,
           detail: part === 0
             ? "La generazione è suddivisa in richieste brevi per evitare il limite di tempo del server."
             : "Conservo il codice già prodotto e chiedo al modello di continuare esattamente dal punto raggiunto.",
@@ -148,7 +148,7 @@ export default function Home() {
       }
       if (!result) throw new Error("Non è stato ricevuto alcun risultato.");
       if (result.partial || (continuationText && !result.html && result.reply === continuationText)) {
-        throw new Error("Il sito è molto lungo e non è stato completato entro 6 fasi. Il codice parziale è stato conservato nella sessione: riprova chiedendo di completare il progetto in modo più compatto.");
+        throw new Error("Il sito è molto lungo e non è stato completato entro " + maxParts + " fasi. Il codice parziale è stato conservato nella sessione: puoi chiedere di continuare o completare il progetto in modo più compatto.");
       }
       if (result.html) {
         pushActivity({ label: "Controllo completato", detail: "Documento HTML completo: aggiorno l'anteprima.", phase: "complete" });
