@@ -66,63 +66,80 @@ export async function POST(request) {
             ]
           : safeMessages;
 
-        const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-          signal: AbortSignal.timeout(48000),
-          body: JSON.stringify({
-            model: "openrouter/free",
-            provider: { sort: "throughput", allow_fallbacks: true },
-            stream: true,
-            temperature: 0.3,
-            max_tokens: 8000,
-            messages: [
-              { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
-              ...conversation
-            ]
-          })
-        });
-
-        if (!upstream.ok) {
-          const raw = await upstream.text();
-          let message = raw;
-          try { message = JSON.parse(raw)?.error?.message || raw; } catch {}
-          throw new Error(message || "Errore durante la generazione AI.");
-        }
-        if (!upstream.body) throw new Error("Il provider AI non ha restituito uno stream leggibile.");
-
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
         let deltaText = "";
         let finishReason = "";
-        let lastProgressAt = Date.now();
+        let lastProviderError = "";
+        // Un provider gratuito può accettare la richiesta ma restituire uno stream vuoto.
+        // In quel caso riproviamo automaticamente una volta, senza chiedere all'utente di reinviare.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          send("status", {
+            label: attempt === 1 ? "Contatto il modello AI" : "Cambio tentativo automatico",
+            detail: attempt === 1 ? "Se il provider gratuito non restituisce contenuti, provo automaticamente una seconda richiesta." : "Il primo provider non ha prodotto testo: riprovo tramite il router gratuito.",
+            phase: "active"
+          });
+          const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
+            signal: AbortSignal.timeout(26000),
+            body: JSON.stringify({
+              model: "openrouter/free",
+              provider: { sort: attempt === 1 ? "throughput" : "price", allow_fallbacks: true },
+              stream: true,
+              temperature: 0.25,
+              max_tokens: 8000,
+              messages: [
+                { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
+                ...conversation
+              ]
+            })
+          });
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-          for (const line of lines) {
-            if (!line.startsWith("data:")) continue;
-            const data = line.slice(5).trim();
-            if (!data || data === "[DONE]") continue;
-            let chunk;
-            try { chunk = JSON.parse(data); } catch { continue; }
-            const choice = chunk?.choices?.[0];
-            if (choice?.finish_reason) finishReason = choice.finish_reason;
-            const delta = choice?.delta?.content;
-            if (typeof delta === "string") deltaText += delta;
-            else if (Array.isArray(delta)) deltaText += delta.map(x => x?.text || "").join("");
-            if (Date.now() - lastProgressAt > 4000) {
-              send("status", { label: "Sto scrivendo il sito", detail: "Ricevuti " + (previous.length + deltaText.length).toLocaleString("it-IT") + " caratteri di codice.", phase: "active" });
-              lastProgressAt = Date.now();
+          if (!upstream.ok) {
+            const raw = await upstream.text();
+            let message = raw;
+            try { message = JSON.parse(raw)?.error?.message || raw; } catch {}
+            lastProviderError = message || ("Errore provider HTTP " + upstream.status);
+            if (attempt < 2 && (upstream.status === 429 || upstream.status >= 500)) continue;
+            throw new Error(lastProviderError);
+          }
+          if (!upstream.body) {
+            lastProviderError = "Il provider AI non ha restituito uno stream leggibile.";
+            if (attempt < 2) continue;
+            throw new Error(lastProviderError);
+          }
+
+          const reader = upstream.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let lastProgressAt = Date.now();
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+              if (!line.startsWith("data:")) continue;
+              const data = line.slice(5).trim();
+              if (!data || data === "[DONE]") continue;
+              let chunk;
+              try { chunk = JSON.parse(data); } catch { continue; }
+              const choice = chunk?.choices?.[0];
+              if (choice?.finish_reason) finishReason = choice.finish_reason;
+              const delta = choice?.delta?.content;
+              if (typeof delta === "string") deltaText += delta;
+              else if (Array.isArray(delta)) deltaText += delta.map(x => x?.text || "").join("");
+              if (Date.now() - lastProgressAt > 4000) {
+                send("status", { label: "Sto scrivendo il sito", detail: "Ricevuti " + (previous.length + deltaText.length).toLocaleString("it-IT") + " caratteri di codice.", phase: "active" });
+                lastProgressAt = Date.now();
+              }
             }
           }
+          if (deltaText.trim()) break;
+          lastProviderError = "Il provider gratuito ha restituito una risposta vuota.";
         }
 
-        if (!deltaText.trim()) throw new Error("Il modello gratuito non ha restituito contenuti in questa fase. Premi Riprova: il codice già ricevuto non è stato applicato né cancellato.");
+        if (!deltaText.trim()) throw new Error("I provider gratuiti non hanno restituito testo dopo 2 tentativi automatici. Il sistema ha provato a cambiare instradamento: riprova tra poco. " + lastProviderError);
         const fullReply = previous + deltaText;
         const html = extractHtml(fullReply);
         const complete = html ? isCompleteHtml(html) : true;
