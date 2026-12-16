@@ -25,6 +25,7 @@ export default function Home() {
   const [activeProjectId, setActiveProjectId] = useState("");
   const [showProjects, setShowProjects] = useState(false);
   const [saveState, setSaveState] = useState("Caricamento…");
+  const [generationProgress, setGenerationProgress] = useState(null);
   const hydratedRef = useRef(false);
   const endRef = useRef(null);
 
@@ -51,6 +52,7 @@ export default function Home() {
       setMessages(Array.isArray(active.messages) ? active.messages : []);
       setHtml(typeof active.html === "string" ? active.html : "");
       setProjectName(active.name || "Nuovo progetto");
+      setGenerationProgress(active.generationProgress || null);
     } catch {
       const starter = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
       setProjects([starter]); setActiveProjectId(starter.id);
@@ -64,7 +66,7 @@ export default function Home() {
     if (!hydratedRef.current || !activeProjectId) return;
     try {
       setProjects(previous => {
-        const current = { id: activeProjectId, name: projectName, html, messages, updatedAt: new Date().toISOString() };
+        const current = { id: activeProjectId, name: projectName, html, messages, generationProgress, updatedAt: new Date().toISOString() };
         const exists = previous.some(project => project.id === activeProjectId);
         const next = exists ? previous.map(project => project.id === activeProjectId ? current : project) : [current, ...previous];
         localStorage.setItem("ai-studio-private-projects-v1", JSON.stringify(next));
@@ -74,7 +76,7 @@ export default function Home() {
     } catch {
       setSaveState("Salvataggio non disponibile");
     }
-  }, [messages, html, projectName, activeProjectId]);
+  }, [messages, html, projectName, activeProjectId, generationProgress]);
 
   function extractHTML(reply) {
     const match = reply.match(/`{3}(?:html)?\s*([\s\S]*?)`{3}/i);
@@ -82,27 +84,43 @@ export default function Home() {
     return /<!doctype html|<html[\s>]/i.test(candidate) ? candidate : "";
   }
 
-  async function sendMessage() {
-    const text = prompt.trim();
-    if (!text || loading) return;
-    const updated = [...messages, { role: "user", content: text }];
-    setMessages(updated); setPrompt(""); setLoading(true);
+  async function sendMessage(resume = false) {
+    const saved = resume ? generationProgress : null;
+    const text = resume ? (saved?.prompt || "") : prompt.trim();
+    if (!text || loading || (resume && !saved)) return;
+    const updated = resume
+      ? (Array.isArray(saved.messages) ? saved.messages : messages)
+      : [...messages, { role: "user", content: text }];
+    setMessages(updated);
+    if (!resume) setPrompt("");
+    setLoading(true);
     let activityLog = [];
+    let continuationText = resume ? (saved.continuationText || "") : "";
+    const persistProgress = progress => {
+      setGenerationProgress(progress);
+      try {
+        const raw = localStorage.getItem("ai-studio-private-projects-v1");
+        const library = raw ? JSON.parse(raw) : [];
+        const next = Array.isArray(library)
+          ? library.map(project => project.id === activeProjectId ? { ...project, generationProgress: progress, updatedAt: new Date().toISOString() } : project)
+          : [];
+        localStorage.setItem("ai-studio-private-projects-v1", JSON.stringify(next));
+      } catch {}
+    };
     const pushActivity = item => {
       activityLog = [...activityLog.filter(step => step.phase !== "active"), item];
       setWorkSteps(activityLog); setWorkStatus(item.label || "");
     };
     if (!html && projectName === "Nuovo progetto") setProjectName(text.length > 34 ? text.slice(0, 34) + "…" : text);
     try {
-      let continuationText = "";
       let result = null;
       const maxParts = 24;
       for (let part = 0; part < maxParts; part++) {
         pushActivity({
-          label: part === 0 ? "Avvio generazione" : "Completamento fase " + (part + 1) + " di " + maxParts,
+          label: part === 0 ? (resume ? "Ripresa della generazione" : "Avvio generazione") : "Completamento fase " + (part + 1) + " di " + maxParts,
           detail: part === 0
-            ? "La generazione è suddivisa in richieste brevi per evitare il limite di tempo del server."
-            : "Conservo il codice già prodotto e chiedo al modello di continuare esattamente dal punto raggiunto.",
+            ? (continuationText ? "Riparto dal codice salvato: non viene ricominciato da zero." : "La generazione è suddivisa in più fasi.")
+            : "Il codice ricevuto viene conservato e il modello continua dal punto raggiunto.",
           phase: "active"
         });
         const response = await fetch("/api/chat", {
@@ -133,34 +151,56 @@ export default function Home() {
             let payload;
             try { payload = JSON.parse(dataLine); } catch { continue; }
             if (name === "status") pushActivity(payload);
-            if (name === "complete") phaseResult = payload;
+            if (name === "chunk" && typeof payload.text === "string" && payload.text) {
+              continuationText += payload.text;
+              persistProgress({ prompt: text, continuationText, messages: updated });
+              pushActivity({
+                label: "Codice ricevuto e salvato",
+                detail: "Ricevuti " + continuationText.length.toLocaleString("it-IT") + " caratteri. Puoi riprendere anche dopo un'interruzione.",
+                phase: "active"
+              });
+            }
+            if (name === "complete") {
+              phaseResult = payload;
+              continuationText = payload.reply || continuationText;
+              if (continuationText) persistProgress({ prompt: text, continuationText, messages: updated });
+            }
             if (name === "failure") throw new Error(payload.error || "Operazione non completata.");
           }
         }
         if (!phaseResult) throw new Error("La connessione è terminata prima della risposta della fase " + (part + 1) + ".");
         result = phaseResult;
         if (phaseResult.partial) {
-          continuationText = phaseResult.reply || "";
-          if (!continuationText) throw new Error("Il modello ha segnalato una risposta incompleta ma non ha restituito il codice da continuare.");
+          continuationText = phaseResult.reply || continuationText;
+          if (!continuationText) throw new Error("Il modello non ha restituito codice da continuare.");
+          persistProgress({ prompt: text, continuationText, messages: updated });
           continue;
         }
         break;
       }
       if (!result) throw new Error("Non è stato ricevuto alcun risultato.");
       if (result.partial || (continuationText && !result.html && result.reply === continuationText)) {
-        throw new Error("Il sito è molto lungo e non è stato completato entro " + maxParts + " fasi. Il codice parziale è stato conservato nella sessione: puoi chiedere di continuare o completare il progetto in modo più compatto.");
+        persistProgress({ prompt: text, continuationText, messages: updated });
+        throw new Error("La generazione è stata interrotta, ma il codice ricevuto è stato salvato. Premi «Continua generazione» per ripartire da qui.");
       }
       if (result.html) {
         pushActivity({ label: "Controllo completato", detail: "Documento HTML completo: aggiorno l'anteprima.", phase: "complete" });
         setHtml(result.html); setTab("Preview");
+        persistProgress(null);
         setMessages([...updated, { role: "assistant", content: html ? "Modifica applicata. L'anteprima è stata aggiornata." : "Il tuo primo sito è pronto. Puoi visualizzarlo qui e chiedermi tutte le modifiche che vuoi.", activity: [...activityLog] }]);
       } else {
+        persistProgress(null);
         setMessages([...updated, { role: "assistant", content: result.reply || "Non ho ricevuto un risultato. Riprova con una richiesta più specifica.", activity: [...activityLog] }]);
       }
     } catch (error) {
-      pushActivity({ label: "Operazione non completata", detail: error.message, phase: "complete" });
-      setMessages([...updated, { role: "assistant", content: "Non sono riuscito a completare la richiesta: " + error.message, activity: [...activityLog] }]);
+      if (continuationText) persistProgress({ prompt: text, continuationText, messages: updated });
+      pushActivity({ label: "Operazione interrotta", detail: error.message, phase: "complete" });
+      setMessages([...updated, { role: "assistant", content: "Non sono riuscito a completare questa fase: " + error.message, activity: [...activityLog] }]);
     } finally { setLoading(false); setWorkStatus(""); }
+  }
+
+  function continueGeneration() {
+    if (!loading && generationProgress?.continuationText) sendMessage(true);
   }
 
   function newProject() {
@@ -170,6 +210,7 @@ export default function Home() {
     setActiveProjectId(project.id);
     setMessages([]);
     setHtml("");
+    setGenerationProgress(null);
     setPrompt("");
     setTab("Preview");
     setProjectName("Nuovo progetto");
@@ -181,6 +222,7 @@ export default function Home() {
     setActiveProjectId(project.id);
     setMessages(Array.isArray(project.messages) ? project.messages : []);
     setHtml(project.html || "");
+    setGenerationProgress(project.generationProgress || null);
     setProjectName(project.name || "Progetto senza nome");
     setPrompt("");
     setTab("Preview");
@@ -358,7 +400,12 @@ export default function Home() {
                 />
                 <div className="composer-footer">
                   <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Invio per mandare</div>
-                  <button className="send-button" onClick={sendMessage} disabled={loading || !prompt.trim()}>
+                  {generationProgress?.continuationText && (
+                    <button className="continue-button" onClick={continueGeneration} disabled={loading}>
+                      Continua ({generationProgress.continuationText.length.toLocaleString("it-IT")} caratteri salvati)
+                    </button>
+                  )}
+                  <button className="send-button" onClick={() => sendMessage(false)} disabled={loading || !prompt.trim()}>
                     {loading ? <span className="mini-loader" /> : <Send size={16} />}
                   </button>
                 </div>
@@ -534,6 +581,8 @@ export default function Home() {
         .composer-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
         .composer-hint { display: flex; align-items: center; gap: 6px; color: #797b88; font-size: 9px; }
         .composer-hint svg { color: #a68aff; } .composer-hint span { color: #4c4d58; }
+        .continue-button { min-height: 31px; padding: 0 10px; border: 1px solid #67518f; border-radius: 8px; background: #28213a; color: #d7caff; font-size: 10px; font-weight: 650; cursor: pointer; }
+        .continue-button:disabled { opacity: .45; cursor: not-allowed; }
         .send-button { width: 31px; height: 31px; border: 0; border-radius: 9px; display: grid; place-items: center; background: #8b69f5; color: white; cursor: pointer; }
         .mini-loader { width: 13px; height: 13px; border: 2px solid #ffffff55; border-top-color: white; border-radius: 50%; animation: spin .8s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
