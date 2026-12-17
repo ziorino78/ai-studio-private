@@ -26,6 +26,7 @@ export default function Home() {
   const [showProjects, setShowProjects] = useState(false);
   const [saveState, setSaveState] = useState("Caricamento…");
   const [generationProgress, setGenerationProgress] = useState(null);
+  const [hydrogenAttemptsLeft, setHydrogenAttemptsLeft] = useState(2);
   const hydratedRef = useRef(false);
   const endRef = useRef(null);
 
@@ -53,6 +54,7 @@ export default function Home() {
       setHtml(typeof active.html === "string" ? active.html : "");
       setProjectName(active.name || "Nuovo progetto");
       setGenerationProgress(active.generationProgress || null);
+      setHydrogenAttemptsLeft(Number.isInteger(active.generationProgress?.hydrogenAttemptsRemaining) ? active.generationProgress.hydrogenAttemptsRemaining : 2);
     } catch {
       const starter = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
       setProjects([starter]); setActiveProjectId(starter.id);
@@ -96,13 +98,16 @@ export default function Home() {
     setLoading(true);
     let activityLog = [];
     let continuationText = resume ? (saved.continuationText || "") : "";
+    let hydrogenAttemptsRemaining = resume && Number.isInteger(saved?.hydrogenAttemptsRemaining) ? saved.hydrogenAttemptsRemaining : (resume ? 2 : 2);
+    setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
     const persistProgress = progress => {
-      setGenerationProgress(progress);
+      const storedProgress = progress ? { ...progress, hydrogenAttemptsRemaining } : null;
+      setGenerationProgress(storedProgress);
       try {
         const raw = localStorage.getItem("ai-studio-private-projects-v1");
         const library = raw ? JSON.parse(raw) : [];
         const next = Array.isArray(library)
-          ? library.map(project => project.id === activeProjectId ? { ...project, generationProgress: progress, updatedAt: new Date().toISOString() } : project)
+          ? library.map(project => project.id === activeProjectId ? { ...project, generationProgress: storedProgress, updatedAt: new Date().toISOString() } : project)
           : [];
         localStorage.setItem("ai-studio-private-projects-v1", JSON.stringify(next));
       } catch {}
@@ -123,10 +128,15 @@ export default function Home() {
             : "Il codice ricevuto viene conservato e il modello continua dal punto raggiunto.",
           phase: "active"
         });
+        const allowHydrogen = hydrogenAttemptsRemaining > 0;
+        if (allowHydrogen) {
+          hydrogenAttemptsRemaining -= 1;
+          setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
+        }
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: updated, currentHtml: html, continuationText })
+          body: JSON.stringify({ messages: updated, currentHtml: html, continuationText, allowHydrogen })
         });
         if (!response.ok || !response.body) {
           const raw = await response.text(); let msg = raw;
@@ -178,6 +188,55 @@ export default function Home() {
         }
         break;
       }
+      // Revisione finale obbligatoria: Gemini 3.8 Flash ricontrolla e riscrive l'intero sito,
+      // anche quando il codice iniziale è stato prodotto da OpenRouter o da un altro fallback.
+      const candidateForFinal = result?.reply || continuationText;
+      if (candidateForFinal) {
+        pushActivity({ label: "Revisione finale con Gemini 3.8 Flash", detail: "Controllo HTML, CSS, JavaScript e interazioni. Il codice ricevuto finora viene passato al revisore senza essere perso.", phase: "active" });
+        const finalResponse = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "finalize", messages: updated, continuationText: candidateForFinal, allowHydrogen: false })
+        });
+        if (!finalResponse.ok || !finalResponse.body) {
+          const raw = await finalResponse.text();
+          let message = raw;
+          try { message = JSON.parse(raw).error || raw; } catch {}
+          throw new Error("Revisione finale non avviata: " + message);
+        }
+        const finalReader = finalResponse.body.getReader();
+        const finalDecoder = new TextDecoder();
+        let finalBuffer = "";
+        let finalResult = null;
+        while (true) {
+          const { value, done } = await finalReader.read();
+          if (done) break;
+          finalBuffer += finalDecoder.decode(value, { stream: true });
+          const events = finalBuffer.split("\n\n");
+          finalBuffer = events.pop() || "";
+          for (const rawEvent of events) {
+            const lines = rawEvent.split("\n");
+            const name = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+            const dataLine = lines.find(line => line.startsWith("data:"))?.slice(5).trim();
+            if (!dataLine) continue;
+            let payload;
+            try { payload = JSON.parse(dataLine); } catch { continue; }
+            if (name === "status") pushActivity(payload);
+            if (name === "failure") throw new Error("Gemini 3.8 Flash non ha completato la revisione: " + (payload.error || "errore sconosciuto"));
+            if (name === "complete") finalResult = payload;
+          }
+        }
+        if (finalResult?.html && !finalResult.partial) {
+          result = finalResult;
+          continuationText = finalResult.reply;
+          persistProgress(null);
+          pushActivity({ label: "Revisione finale superata", detail: "Gemini 3.8 Flash ha restituito un documento HTML completo.", phase: "complete" });
+        } else {
+          continuationText = candidateForFinal;
+          persistProgress({ prompt: text, continuationText, messages: updated });
+          throw new Error("Il revisore finale non ha restituito un HTML completo. Il codice precedente è stato conservato: puoi riprovare la revisione.");
+        }
+      }
       if (!result) throw new Error("Non è stato ricevuto alcun risultato.");
       if (result.partial || (continuationText && !result.html && result.reply === continuationText)) {
         persistProgress({ prompt: text, continuationText, messages: updated });
@@ -211,6 +270,7 @@ export default function Home() {
     setMessages([]);
     setHtml("");
     setGenerationProgress(null);
+    setHydrogenAttemptsLeft(2);
     setPrompt("");
     setTab("Preview");
     setProjectName("Nuovo progetto");
@@ -223,6 +283,7 @@ export default function Home() {
     setMessages(Array.isArray(project.messages) ? project.messages : []);
     setHtml(project.html || "");
     setGenerationProgress(project.generationProgress || null);
+    setHydrogenAttemptsLeft(Number.isInteger(project.generationProgress?.hydrogenAttemptsRemaining) ? project.generationProgress.hydrogenAttemptsRemaining : 2);
     setProjectName(project.name || "Progetto senza nome");
     setPrompt("");
     setTab("Preview");
@@ -399,7 +460,7 @@ export default function Home() {
                   rows={3}
                 />
                 <div className="composer-footer">
-                  <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Invio per mandare</div>
+                  <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Gemini 4 Hydrogen: {hydrogenAttemptsLeft}/2 tentativi rimasti</div>
                   {generationProgress?.continuationText && (
                     <button className="continue-button" onClick={continueGeneration} disabled={loading}>
                       Continua ({generationProgress.continuationText.length.toLocaleString("it-IT")} caratteri salvati)
