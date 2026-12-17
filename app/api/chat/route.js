@@ -52,7 +52,9 @@ export async function POST(request) {
           "Prima di consegnare controlla la chiusura di ogni elemento e in particolare </style>, </head>, </body>, </html>.",
           "Se la risposta deve essere continuata, il seguito deve iniziare esattamente dopo l'ultimo carattere ricevuto. Non ripetere alcuna parte precedente.",
           "Non ridurre il progetto a una pagina generica: conserva tutte le sezioni richieste.",
-          ...(isFinalize ? ["FASE FINALE OBBLIGATORIA: controlla il codice ricevuto, correggi HTML, CSS e JavaScript, completa ogni sezione e restituisci da zero l'INTERO documento HTML definitivo. Non restituire patch, spiegazioni o frammenti. Verifica che menu, pulsanti, link, form e interazioni richieste funzionino."] : [])
+          "Sei responsabile dell'intero risultato: progettazione, generazione, completamento e controllo. Non delegare la qualità a un altro modello e non considerare finito un sito solo perché i tag HTML sono chiusi.",
+          "Prima di restituire il documento, esegui una revisione tecnica ragionata: controlla coerenza tra ID e link interni, menu desktop e mobile, eventi dei pulsanti, form, navigazione, responsive, immagini, accessibilità, errori JavaScript evidenti, elementi mancanti e requisiti espliciti dell'utente. Correggi direttamente ogni problema trovato.",
+          ...(isFinalize ? ["FASE DI CONTROLLO E RIPARAZIONE: sei il revisore più potente ancora disponibile. Esamina l'intero sito ricevuto rispetto alla richiesta originale, individua difetti funzionali e visivi, correggili e restituisci da zero l'INTERO HTML aggiornato. Non limitarti a dire che è corretto, non restituire patch o spiegazioni. Controlla ogni sezione richiesta, link, menu, pulsante, form, interazione, versione mobile, immagini e JavaScript. Se un elemento è assente o non funzionante, implementalo prima di consegnare."] : [])
         ].join("\n");
 
         const isContinuation = Boolean(previous);
