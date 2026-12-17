@@ -264,14 +264,18 @@ export default function Home() {
         setMessages([...updated, { role: "assistant", content: result.reply || "Non ho ricevuto un risultato. Riprova con una richiesta più specifica.", activity: [...activityLog] }]);
       }
     } catch (error) {
-      if (continuationText) persistProgress({ prompt: text, continuationText, messages: updated });
+      // Salva SEMPRE la richiesta, anche quando nessun provider ha prodotto
+      // caratteri: il pulsante Continua deve poter ripetere l'intera richiesta.
+      persistProgress({ prompt: text, continuationText, messages: updated });
       pushActivity({ label: "Operazione interrotta", detail: error.message, phase: "complete" });
       setMessages([...updated, { role: "assistant", content: "Non sono riuscito a completare questa fase: " + error.message, activity: [...activityLog] }]);
     } finally { setLoading(false); setWorkStatus(""); }
   }
 
   function continueGeneration() {
-    if (!loading && generationProgress?.continuationText) sendMessage(true);
+    // Se esiste una richiesta salvata, riprendi dal codice parziale oppure
+    // ripeti da zero se il provider precedente non aveva restituito caratteri.
+    if (!loading && generationProgress?.prompt) sendMessage(true);
   }
 
   function newProject() {
@@ -473,9 +477,9 @@ export default function Home() {
                 />
                 <div className="composer-footer">
                   <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Gemini 4 Hydrogen: {hydrogenAttemptsLeft}/2 tentativi rimasti</div>
-                  {generationProgress?.continuationText && (
+                  {generationProgress?.prompt && (
                     <button className="continue-button" onClick={continueGeneration} disabled={loading}>
-                      Continua ({generationProgress.continuationText.length.toLocaleString("it-IT")} caratteri salvati)
+                      {loading ? "Ripresa in corso…" : generationProgress.continuationText ? "Continua (" + generationProgress.continuationText.length.toLocaleString("it-IT") + " caratteri salvati)" : "Riprova generazione"}
                     </button>
                   )}
                   <button className="send-button" onClick={() => sendMessage(false)} disabled={loading || !prompt.trim()}>
