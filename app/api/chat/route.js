@@ -82,14 +82,18 @@ export async function POST(request) {
         // La verifica finale usa il modello più potente ancora disponibile:
         // Hydrogen se restano tentativi, poi Gemini 3.8 Flash, Flash-Lite e OpenRouter.
         const providers = [];
-        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: isFinalize ? 30000 : 34000, thinkingLevel: "xhigh" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: isFinalize ? 15000 : 10000, thinkingLevel: "high" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: isFinalize ? 7000 : 7000, thinkingLevel: "medium" });
-        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: isFinalize ? 5000 : 5000 });
+        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: isFinalize ? 24000 : 26000, thinkingLevel: "xhigh" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 12000, thinkingLevel: "high" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 6000, thinkingLevel: "medium" });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: 8000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
-          if (deltaText.trim()) break;
+          // Se un provider va in timeout dopo aver prodotto testo, il successivo
+          // riprende dal frammento conservato invece di ricominciare da zero.
+          const activeConversation = deltaText.trim() && !isFinalize
+            ? [...safeMessages, { role: "assistant", content: (previous + deltaText).slice(-45000) }, { role: "user", content: "Il motore precedente si è interrotto. Continua ESATTAMENTE dal punto in cui termina il codice qui sopra. Restituisci solo il seguito, senza ripetere il codice già presente. Completa l'intero HTML." }]
+            : conversation;
           send("status", {
             label: "Avvio " + provider.name,
             detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH: priorità assoluta e più tempo per progettare il sito." : provider.model === "gemini-3.8-flash" ? "Motore di riserva con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
@@ -98,7 +102,7 @@ export async function POST(request) {
           try {
             let upstream;
             if (provider.kind === "gemini") {
-              const contents = conversation.map(m => ({
+              const contents = activeConversation.map(m => ({
                 role: m.role === "assistant" ? "model" : "user",
                 parts: [{ text: m.content }]
               }));
@@ -125,7 +129,7 @@ export async function POST(request) {
                   max_tokens: 8000,
                   messages: [
                     { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
-                    ...conversation
+                    ...activeConversation
                   ]
                 })
               });
@@ -204,6 +208,7 @@ export async function POST(request) {
               }
             }
             if (!deltaText.trim()) lastProviderError = provider.name + " ha restituito una risposta vuota.";
+            if (deltaText.trim()) break;
           } catch (providerError) {
             lastProviderError = provider.name + ": " + (providerError?.message || "errore durante la generazione");
             timedOut = providerError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
@@ -212,7 +217,8 @@ export async function POST(request) {
               finishReason = "";
               continue;
             }
-            if (deltaText.trim()) break;
+            // Conserva i chunk già inviati e passa al modello gratuito successivo.
+            continue;
           }
         }
 
