@@ -23,10 +23,10 @@ function isCompleteHtml(html) {
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const currentHtml = typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "";
   const previous = typeof body.continuationText === "string" ? body.continuationText.slice(-45000) : "";
   const allowHydrogen = body.allowHydrogen !== false;
   const isFinalize = body.mode === "finalize";
+  const currentHtml = isFinalize ? previous : (typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "");
   const apiKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
 
