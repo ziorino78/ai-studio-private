@@ -92,7 +92,7 @@ export async function POST(request) {
                 role: m.role === "assistant" ? "model" : "user",
                 parts: [{ text: m.content }]
               }));
-              upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
+              upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 signal: AbortSignal.timeout(24000),
