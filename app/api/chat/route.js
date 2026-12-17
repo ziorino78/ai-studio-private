@@ -154,7 +154,7 @@ export async function POST(request) {
                 if (provider.kind === "gemini") {
                   const candidate = packet?.candidates?.[0];
                   if (candidate?.finishReason) finishReason = candidate.finishReason;
-                  incomingText = (candidate?.content?.parts || []).map(part => part?.text || "").join("");
+                  incomingText = (candidate?.content?.parts || []).filter(part => !part?.thought).map(part => part?.text || "").join("");
                   if (packet?.error) throw new Error(packet.error.message || JSON.stringify(packet.error));
                 } else {
                   const streamError = packet?.error || packet?.choices?.[0]?.error;
