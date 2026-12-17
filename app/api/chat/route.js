@@ -77,23 +77,20 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // La revisione finale è affidata sempre a Gemini 3.8 Flash. Nella generazione normale Hydrogen ha la priorità.
+        // La verifica finale usa il modello più potente ancora disponibile:
+        // Hydrogen se restano tentativi, poi Gemini 3.8 Flash, Flash-Lite e OpenRouter.
         const providers = [];
-        if (geminiKey && isFinalize) {
-          providers.push({ name: "Gemini 3.8 Flash · revisione finale", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 52000, thinkingLevel: "high" });
-        } else {
-          if (geminiKey && allowHydrogen) providers.push({ name: "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 34000, thinkingLevel: "xhigh" });
-          if (geminiKey) providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 10000, thinkingLevel: "high" });
-          if (geminiKey) providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 7000, thinkingLevel: "medium" });
-          if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 5000 });
-        }
+        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: isFinalize ? 30000 : 34000, thinkingLevel: "xhigh" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: isFinalize ? 15000 : 10000, thinkingLevel: "high" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: isFinalize ? 7000 : 7000, thinkingLevel: "medium" });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: isFinalize ? 5000 : 5000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
           if (deltaText.trim()) break;
           send("status", {
             label: "Avvio " + provider.name,
-            detail: isFinalize ? "Controllo finale obbligatorio: Gemini 3.8 Flash rilegge e riscrive l'intero sito, anche se la prima generazione è arrivata da OpenRouter." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH: priorità assoluta e più tempo per progettare il sito." : provider.model === "gemini-3.8-flash" ? "Motore di riserva e revisore finale con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
+            detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH: priorità assoluta e più tempo per progettare il sito." : provider.model === "gemini-3.8-flash" ? "Motore di riserva con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
