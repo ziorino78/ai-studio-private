@@ -25,6 +25,8 @@ export async function POST(request) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const currentHtml = typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "";
   const previous = typeof body.continuationText === "string" ? body.continuationText.slice(-45000) : "";
+  const allowHydrogen = body.allowHydrogen !== false;
+  const isFinalize = body.mode === "finalize";
   const apiKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
 
@@ -49,7 +51,8 @@ export async function POST(request) {
           "L'anteprima gira in iframe srcDoc: usa link hash verso ID presenti, non percorsi relativi.",
           "Prima di consegnare controlla la chiusura di ogni elemento e in particolare </style>, </head>, </body>, </html>.",
           "Se la risposta deve essere continuata, il seguito deve iniziare esattamente dopo l'ultimo carattere ricevuto. Non ripetere alcuna parte precedente.",
-          "Non ridurre il progetto a una pagina generica: conserva tutte le sezioni richieste."
+          "Non ridurre il progetto a una pagina generica: conserva tutte le sezioni richieste.",
+          ...(isFinalize ? ["FASE FINALE OBBLIGATORIA: controlla il codice ricevuto, correggi HTML, CSS e JavaScript, completa ogni sezione e restituisci da zero l'INTERO documento HTML definitivo. Non restituire patch, spiegazioni o frammenti. Verifica che menu, pulsanti, link, form e interazioni richieste funzionino."] : [])
         ].join("\n");
 
         const isContinuation = Boolean(previous);
@@ -59,35 +62,38 @@ export async function POST(request) {
           phase: "active"
         });
 
-        const conversation = isContinuation
-          ? [
-              ...safeMessages,
-              { role: "assistant", content: previous },
-              { role: "user", content: "Continua il documento HTML dal punto esatto in cui si è interrotto. Rispondi SOLO con il testo successivo, senza ripetere nulla e senza markdown. Non riaprire tag già aperti. Se il CSS o un elemento HTML è ancora aperto, continua a completarlo. Chiudi il documento con </body> e </html> solo quando tutto è completo." }
-            ]
-          : safeMessages;
+        const conversation = isFinalize
+          ? [...safeMessages, { role: "user", content: "Esegui ora la revisione finale. Riscrivi e restituisci l'intero HTML completo e corretto, non solo le modifiche." }]
+          : isContinuation
+            ? [
+                ...safeMessages,
+                { role: "assistant", content: previous },
+                { role: "user", content: "Continua il documento HTML dal punto esatto in cui si è interrotto. Rispondi SOLO con il testo successivo, senza ripetere nulla e senza markdown. Non riaprire tag già aperti. Se il CSS o un elemento HTML è ancora aperto, continua a completarlo. Chiudi il documento con </body> e </html> solo quando tutto è completo." }
+              ]
+            : safeMessages;
 
         let deltaText = "";
         let finishReason = "";
         let lastProviderError = "";
         let timedOut = false;
 
-        // Ordine: Gemini 4 Hydrogen XHIGH, Gemini 3.8 Flash HIGH, Flash-Lite, infine OpenRouter.
-        // Budget complessivo dei timeout sotto il limite Vercel di 60 secondi.
+        // La revisione finale è affidata sempre a Gemini 3.8 Flash. Nella generazione normale Hydrogen ha la priorità.
         const providers = [];
-        if (geminiKey) {
-          providers.push({ name: "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 34000, thinkingLevel: "xhigh" });
-          providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 10000, thinkingLevel: "high" });
-          providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 7000, thinkingLevel: "medium" });
+        if (geminiKey && isFinalize) {
+          providers.push({ name: "Gemini 3.8 Flash · revisione finale", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 52000, thinkingLevel: "high" });
+        } else {
+          if (geminiKey && allowHydrogen) providers.push({ name: "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 34000, thinkingLevel: "xhigh" });
+          if (geminiKey) providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 10000, thinkingLevel: "high" });
+          if (geminiKey) providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 7000, thinkingLevel: "medium" });
+          if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 5000 });
         }
-        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 5000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
           if (deltaText.trim()) break;
           send("status", {
             label: "Avvio " + provider.name,
-            detail: provider.model === "gemini-4-hydrogen" ? "Modello di nuova generazione con ragionamento XHIGH. Gli concedo la maggior parte del tempo disponibile per progettare e verificare il sito." : provider.model === "gemini-3.8-flash" ? "Secondo tentativo con ragionamento HIGH: il modello principale non ha restituito codice." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
+            detail: isFinalize ? "Controllo finale obbligatorio: Gemini 3.8 Flash rilegge e riscrive l'intero sito, anche se la prima generazione è arrivata da OpenRouter." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH: priorità assoluta e più tempo per progettare il sito." : provider.model === "gemini-3.8-flash" ? "Motore di riserva e revisore finale con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
@@ -197,7 +203,7 @@ export async function POST(request) {
           throw new Error("Nessun motore AI ha restituito codice. " + String(lastProviderError || "Risposta vuota").slice(0, 500));
         }
 
-        const fullReply = previous + deltaText;
+        const fullReply = isFinalize ? deltaText : previous + deltaText;
         const html = extractHtml(fullReply);
         const complete = html ? isCompleteHtml(html) : false;
         const partial = timedOut || !complete;
