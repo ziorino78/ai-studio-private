@@ -85,7 +85,7 @@ export async function POST(request) {
         if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: isFinalize ? 24000 : 26000, thinkingLevel: "xhigh" });
         if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 12000, thinkingLevel: "high" });
         if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 6000, thinkingLevel: "medium" });
-        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: 8000 });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: geminiKey ? 10000 : 48000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
