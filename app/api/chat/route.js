@@ -176,7 +176,9 @@ export async function POST(request) {
 
                 if (incomingText) {
                   deltaText += incomingText;
-                  send("chunk", { text: incomingText });
+                  // In verifica finale non inviare frammenti di un revisore fallito:
+                  // il frontend deve ricevere soltanto il documento completo del modello che supera il controllo.
+                  if (!isFinalize) send("chunk", { text: incomingText });
                 }
                 if (Date.now() - lastProgressAt > 1800) {
                   send("status", {
@@ -188,10 +190,26 @@ export async function POST(request) {
                 }
               }
             }
+            if (isFinalize) {
+              const reviewedHtml = extractHtml(deltaText);
+              if (reviewedHtml && isCompleteHtml(reviewedHtml)) {
+                send("chunk", { text: deltaText });
+              } else {
+                lastProviderError = provider.name + " non ha restituito un HTML completo e valido.";
+                deltaText = "";
+                finishReason = "";
+                continue;
+              }
+            }
             if (!deltaText.trim()) lastProviderError = provider.name + " ha restituito una risposta vuota.";
           } catch (providerError) {
             lastProviderError = provider.name + ": " + (providerError?.message || "errore durante la generazione");
             timedOut = providerError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
+            if (isFinalize) {
+              deltaText = "";
+              finishReason = "";
+              continue;
+            }
             if (deltaText.trim()) break;
           }
         }
