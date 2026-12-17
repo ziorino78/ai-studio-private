@@ -208,7 +208,10 @@ export async function POST(request) {
               }
             }
             if (!deltaText.trim()) lastProviderError = provider.name + " ha restituito una risposta vuota.";
-            if (deltaText.trim()) break;
+            if (deltaText.trim()) {
+              timedOut = false; // Un fallback riuscito completa il tentativo complessivo.
+              break;
+            }
           } catch (providerError) {
             lastProviderError = provider.name + ": " + (providerError?.message || "errore durante la generazione");
             timedOut = providerError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
