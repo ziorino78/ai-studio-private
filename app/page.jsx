@@ -188,15 +188,27 @@ export default function Home() {
         }
         break;
       }
-      // Revisione finale obbligatoria: Gemini 3.8 Flash ricontrolla e riscrive l'intero sito,
-      // anche quando il codice iniziale è stato prodotto da OpenRouter o da un altro fallback.
+      // Verifica finale separata dalla generazione: usa Hydrogen se restano tentativi,
+      // altrimenti passa direttamente a Gemini 3.8 Flash e ai fallback successivi.
       const candidateForFinal = result?.reply || continuationText;
       if (candidateForFinal) {
-        pushActivity({ label: "Revisione finale con Gemini 3.8 Flash", detail: "Controllo HTML, CSS, JavaScript e interazioni. Il codice ricevuto finora viene passato al revisore senza essere perso.", phase: "active" });
+        const hydrogenAvailableForReview = hydrogenAttemptsRemaining > 0;
+        if (hydrogenAvailableForReview) {
+          hydrogenAttemptsRemaining -= 1;
+          setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
+        }
+        persistProgress({ prompt: text, continuationText: candidateForFinal, messages: updated });
+        pushActivity({
+          label: hydrogenAvailableForReview ? "Verifica finale con Gemini 4 Hydrogen" : "Verifica finale con Gemini 3.8 Flash",
+          detail: hydrogenAvailableForReview
+            ? "Hydrogen ha ancora un tentativo: controlla e corregge il sito completo. Se non risponde, il controllo passa automaticamente a Gemini 3.8 Flash."
+            : "I tentativi Hydrogen sono esauriti: Gemini 3.8 Flash verifica il sito. Se non risponde, provo Flash-Lite e poi OpenRouter.",
+          phase: "active"
+        });
         const finalResponse = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "finalize", messages: updated, continuationText: candidateForFinal, allowHydrogen: false })
+          body: JSON.stringify({ mode: "finalize", messages: updated, continuationText: candidateForFinal, allowHydrogen: hydrogenAvailableForReview })
         });
         if (!finalResponse.ok || !finalResponse.body) {
           const raw = await finalResponse.text();
@@ -222,7 +234,7 @@ export default function Home() {
             let payload;
             try { payload = JSON.parse(dataLine); } catch { continue; }
             if (name === "status") pushActivity(payload);
-            if (name === "failure") throw new Error("Gemini 3.8 Flash non ha completato la revisione: " + (payload.error || "errore sconosciuto"));
+            if (name === "failure") throw new Error("Nessun modello disponibile è riuscito a completare la verifica finale: " + (payload.error || "errore sconosciuto"));
             if (name === "complete") finalResult = payload;
           }
         }
@@ -230,7 +242,7 @@ export default function Home() {
           result = finalResult;
           continuationText = finalResult.reply;
           persistProgress(null);
-          pushActivity({ label: "Revisione finale superata", detail: "Gemini 3.8 Flash ha restituito un documento HTML completo.", phase: "complete" });
+          pushActivity({ label: "Verifica finale superata", detail: "Il modello disponibile ha restituito un documento HTML completo e corretto.", phase: "complete" });
         } else {
           continuationText = candidateForFinal;
           persistProgress({ prompt: text, continuationText, messages: updated });
