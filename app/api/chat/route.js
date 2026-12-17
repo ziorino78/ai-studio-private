@@ -72,21 +72,22 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // Ordine: Gemini 3.8 Flash con ragionamento alto, poi Flash-Lite, infine OpenRouter.
-        // I timeout sono distribuiti per lasciare tempo ai fallback entro il limite Vercel.
+        // Ordine: Gemini 4 Hydrogen XHIGH, Gemini 3.8 Flash HIGH, Flash-Lite, infine OpenRouter.
+        // Budget complessivo dei timeout sotto il limite Vercel di 60 secondi.
         const providers = [];
         if (geminiKey) {
-          providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 36000, thinkingLevel: "high" });
-          providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 15000, thinkingLevel: "medium" });
+          providers.push({ name: "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 34000, thinkingLevel: "xhigh" });
+          providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 10000, thinkingLevel: "high" });
+          providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 7000, thinkingLevel: "medium" });
         }
-        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 15000 });
+        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 5000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
           if (deltaText.trim()) break;
           send("status", {
             label: "Avvio " + provider.name,
-            detail: provider.model === "gemini-3.8-flash" ? "Modello avanzato con ragionamento approfondito. Gli concedo più tempo per progettare il sito." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
+            detail: provider.model === "gemini-4-hydrogen" ? "Modello di nuova generazione con ragionamento XHIGH. Gli concedo la maggior parte del tempo disponibile per progettare e verificare il sito." : provider.model === "gemini-3.8-flash" ? "Secondo tentativo con ragionamento HIGH: il modello principale non ha restituito codice." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
