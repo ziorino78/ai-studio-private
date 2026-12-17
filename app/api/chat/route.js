@@ -89,6 +89,7 @@ export async function POST(request) {
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
+          const providerStartLength = deltaText.length;
           // Se un provider va in timeout dopo aver prodotto testo, il successivo
           // riprende dal frammento conservato invece di ricominciare da zero.
           const activeConversation = deltaText.trim() && !isFinalize
@@ -207,11 +208,14 @@ export async function POST(request) {
                 continue;
               }
             }
-            if (!deltaText.trim()) lastProviderError = provider.name + " ha restituito una risposta vuota.";
-            if (deltaText.trim()) {
-              timedOut = false; // Un fallback riuscito completa il tentativo complessivo.
-              break;
+            if (deltaText.length === providerStartLength) {
+              lastProviderError = provider.name + " non ha restituito nuovi caratteri.";
+              continue;
             }
+            // Questo provider ha prodotto nuovi caratteri: il client li ha già
+            // ricevuti in streaming e li conserva anche se la risposta è parziale.
+            timedOut = false;
+            break;
           } catch (providerError) {
             lastProviderError = provider.name + ": " + (providerError?.message || "errore durante la generazione");
             timedOut = providerError?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(lastProviderError);
