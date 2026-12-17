@@ -26,12 +26,13 @@ export async function POST(request) {
   const currentHtml = typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "";
   const previous = typeof body.continuationText === "string" ? body.continuationText.slice(-45000) : "";
   const apiKey = process.env.OPENROUTER_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
 
   const stream = new ReadableStream({
     async start(controller) {
       const send = (event, data) => controller.enqueue(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"));
       try {
-        if (!apiKey) throw new Error("Chiave OpenRouter mancante nelle variabili Vercel.");
+        if (!apiKey && !geminiKey) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
         const safeMessages = messages
           .filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
           .slice(-8)
@@ -71,18 +72,21 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // Due motori indipendenti: Gemini diretto (se configurato) e OpenRouter.
-        // Ogni tentativo resta breve per lasciare tempo al fallback nello stesso invio.
+        // Ordine: Gemini 3.8 Flash con ragionamento alto, poi Flash-Lite, infine OpenRouter.
+        // I timeout sono distribuiti per lasciare tempo ai fallback entro il limite Vercel.
         const providers = [];
-        if (process.env.GEMINI_API_KEY) providers.push({ name: "Gemini", kind: "gemini" });
-        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter" });
+        if (geminiKey) {
+          providers.push({ name: "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 36000, thinkingLevel: "high" });
+          providers.push({ name: "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 15000, thinkingLevel: "medium" });
+        }
+        if (apiKey) providers.push({ name: "OpenRouter", kind: "openrouter", timeoutMs: 15000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
           if (deltaText.trim()) break;
           send("status", {
-            label: provider.name === "Gemini" ? "Avvio Gemini" : "Passaggio a OpenRouter",
-            detail: provider.name === "Gemini" ? "Sto usando il motore Gemini direttamente, senza passare da OpenRouter." : "Il primo motore non ha prodotto codice: provo automaticamente il motore alternativo.",
+            label: "Avvio " + provider.name,
+            detail: provider.model === "gemini-3.8-flash" ? "Modello avanzato con ragionamento approfondito. Gli concedo più tempo per progettare il sito." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
@@ -92,21 +96,21 @@ export async function POST(request) {
                 role: m.role === "assistant" ? "model" : "user",
                 parts: [{ text: m.content }]
               }));
-              upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
+              upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + provider.model + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(geminiKey), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(24000),
+                signal: AbortSignal.timeout(provider.timeoutMs),
                 body: JSON.stringify({
                   systemInstruction: { parts: [{ text: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") }] },
                   contents,
-                  generationConfig: { temperature: 0.25, maxOutputTokens: 8000 }
+                  generationConfig: { temperature: 0.25, maxOutputTokens: 12000, thinkingConfig: { thinkingLevel: provider.thinkingLevel } }
                 })
               });
             } else {
               upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
                 method: "POST",
                 headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", "X-Title": "AI Studio Private" },
-                signal: AbortSignal.timeout(24000),
+                signal: AbortSignal.timeout(provider.timeoutMs),
                 body: JSON.stringify({
                   model: "openrouter/free",
                   provider: { sort: "throughput", allow_fallbacks: true },
