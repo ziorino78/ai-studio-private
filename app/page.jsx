@@ -26,7 +26,6 @@ export default function Home() {
   const [showProjects, setShowProjects] = useState(false);
   const [saveState, setSaveState] = useState("Caricamento…");
   const [generationProgress, setGenerationProgress] = useState(null);
-  const [hydrogenAttemptsLeft, setHydrogenAttemptsLeft] = useState(2);
   const hydratedRef = useRef(false);
   const endRef = useRef(null);
 
@@ -54,7 +53,6 @@ export default function Home() {
       setHtml(typeof active.html === "string" ? active.html : "");
       setProjectName(active.name || "Nuovo progetto");
       setGenerationProgress(active.generationProgress || null);
-      setHydrogenAttemptsLeft(Number.isInteger(active.generationProgress?.hydrogenAttemptsRemaining) ? active.generationProgress.hydrogenAttemptsRemaining : 2);
     } catch {
       const starter = { id: "project-" + Date.now(), name: "Nuovo progetto", html: "", messages: [], updatedAt: new Date().toISOString() };
       setProjects([starter]); setActiveProjectId(starter.id);
@@ -98,14 +96,8 @@ export default function Home() {
     setLoading(true);
     let activityLog = [];
     let continuationText = resume ? (saved.continuationText || "") : "";
-    let hydrogenAttemptsRemaining = resume && Number.isInteger(saved?.hydrogenAttemptsRemaining) ? saved.hydrogenAttemptsRemaining : 2;
-    // Un tentativo Hydrogen identifica un'intera generazione, non una singola
-    // richiesta di continuazione: lo stesso modello resta assegnato a tutti i blocchi.
-    const useHydrogenForThisJob = hydrogenAttemptsRemaining > 0;
-    if (useHydrogenForThisJob) hydrogenAttemptsRemaining -= 1;
-    setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
     const persistProgress = progress => {
-      const storedProgress = progress ? { ...progress, hydrogenAttemptsRemaining } : null;
+      const storedProgress = progress ? { ...progress } : null;
       setGenerationProgress(storedProgress);
       try {
         const raw = localStorage.getItem("ai-studio-private-projects-v1");
@@ -123,7 +115,7 @@ export default function Home() {
     if (!html && projectName === "Nuovo progetto") setProjectName(text.length > 34 ? text.slice(0, 34) + "…" : text);
     try {
       let result = null;
-      const maxParts = 24;
+      const maxParts = 48;
       for (let part = 0; part < maxParts; part++) {
         pushActivity({
           label: part === 0 ? (resume ? "Ripresa della generazione" : "Avvio generazione") : "Completamento fase " + (part + 1) + " di " + maxParts,
@@ -132,11 +124,10 @@ export default function Home() {
             : "Il codice ricevuto viene conservato e il modello continua dal punto raggiunto.",
           phase: "active"
         });
-        const allowHydrogen = useHydrogenForThisJob;
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: updated, currentHtml: html, continuationText, allowHydrogen })
+          body: JSON.stringify({ messages: updated, currentHtml: html, continuationText })
         });
         if (!response.ok || !response.body) {
           const raw = await response.text(); let msg = raw;
@@ -188,27 +179,19 @@ export default function Home() {
         }
         break;
       }
-      // Verifica finale separata dalla generazione: usa Hydrogen se restano tentativi,
-      // altrimenti passa direttamente a Gemini 3.8 Flash e ai fallback successivi.
+      // Verifica finale affidata allo stesso motore principale, con fallback automatici.
       const candidateForFinal = result?.reply || continuationText;
       if (candidateForFinal) {
-        const hydrogenAvailableForReview = hydrogenAttemptsRemaining > 0;
-        if (hydrogenAvailableForReview) {
-          hydrogenAttemptsRemaining -= 1;
-          setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
-        }
         persistProgress({ prompt: text, continuationText: candidateForFinal, messages: updated });
         pushActivity({
-          label: hydrogenAvailableForReview ? "Verifica finale con Gemini 4 Hydrogen" : "Verifica finale con Gemini 3.8 Flash",
-          detail: hydrogenAvailableForReview
-            ? "Hydrogen ha ancora un tentativo: controlla e corregge il sito completo. Se non risponde, il controllo passa automaticamente a Gemini 3.8 Flash."
-            : "I tentativi Hydrogen sono esauriti: Gemini 3.8 Flash verifica il sito. Se non risponde, provo Flash-Lite e poi OpenRouter.",
+          label: "Verifica finale con Gemini 3.8 Flash",
+          detail: "Lo stesso motore principale rilegge e corregge il sito completo. Se non è disponibile, provo automaticamente Flash-Lite e OpenRouter.",
           phase: "active"
         });
         const finalResponse = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "finalize", messages: updated, continuationText: candidateForFinal, allowHydrogen: hydrogenAvailableForReview })
+          body: JSON.stringify({ mode: "finalize", messages: updated, continuationText: candidateForFinal })
         });
         if (!finalResponse.ok || !finalResponse.body) {
           const raw = await finalResponse.text();
@@ -286,7 +269,6 @@ export default function Home() {
     setMessages([]);
     setHtml("");
     setGenerationProgress(null);
-    setHydrogenAttemptsLeft(2);
     setPrompt("");
     setTab("Preview");
     setProjectName("Nuovo progetto");
@@ -299,7 +281,6 @@ export default function Home() {
     setMessages(Array.isArray(project.messages) ? project.messages : []);
     setHtml(project.html || "");
     setGenerationProgress(project.generationProgress || null);
-    setHydrogenAttemptsLeft(Number.isInteger(project.generationProgress?.hydrogenAttemptsRemaining) ? project.generationProgress.hydrogenAttemptsRemaining : 2);
     setProjectName(project.name || "Progetto senza nome");
     setPrompt("");
     setTab("Preview");
@@ -476,7 +457,7 @@ export default function Home() {
                   rows={3}
                 />
                 <div className="composer-footer">
-                  <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Gemini 4 Hydrogen: {hydrogenAttemptsLeft}/2 tentativi rimasti</div>
+                  <div className="composer-hint"><Sparkles size={13} /> AI gratuita <span>·</span> Gemini 3.8 Flash · ragionamento HIGH</div>
                   {generationProgress?.prompt && (
                     <button className="continue-button" onClick={continueGeneration} disabled={loading}>
                       {loading ? "Ripresa in corso…" : generationProgress.continuationText ? "Continua (" + generationProgress.continuationText.length.toLocaleString("it-IT") + " caratteri salvati)" : "Riprova generazione"}
