@@ -98,7 +98,11 @@ export default function Home() {
     setLoading(true);
     let activityLog = [];
     let continuationText = resume ? (saved.continuationText || "") : "";
-    let hydrogenAttemptsRemaining = resume && Number.isInteger(saved?.hydrogenAttemptsRemaining) ? saved.hydrogenAttemptsRemaining : (resume ? 2 : 2);
+    let hydrogenAttemptsRemaining = resume && Number.isInteger(saved?.hydrogenAttemptsRemaining) ? saved.hydrogenAttemptsRemaining : 2;
+    // Un tentativo Hydrogen identifica un'intera generazione, non una singola
+    // richiesta di continuazione: lo stesso modello resta assegnato a tutti i blocchi.
+    const useHydrogenForThisJob = hydrogenAttemptsRemaining > 0;
+    if (useHydrogenForThisJob) hydrogenAttemptsRemaining -= 1;
     setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
     const persistProgress = progress => {
       const storedProgress = progress ? { ...progress, hydrogenAttemptsRemaining } : null;
@@ -128,11 +132,7 @@ export default function Home() {
             : "Il codice ricevuto viene conservato e il modello continua dal punto raggiunto.",
           phase: "active"
         });
-        const allowHydrogen = hydrogenAttemptsRemaining > 0;
-        if (allowHydrogen) {
-          hydrogenAttemptsRemaining -= 1;
-          setHydrogenAttemptsLeft(hydrogenAttemptsRemaining);
-        }
+        const allowHydrogen = useHydrogenForThisJob;
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
