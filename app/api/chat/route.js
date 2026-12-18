@@ -61,7 +61,7 @@ export async function POST(request) {
         const isContinuation = Boolean(previous);
         send("status", {
           label: isContinuation ? "Completamento del sito" : "Generazione avviata",
-          detail: isContinuation ? "Sto completando una parte alla volta: il lavoro già generato viene conservato." : "Avvio il motore AI. Le risposte lunghe vengono suddivise in più richieste indipendenti, così ogni richiesta resta sotto il limite di Vercel.",
+          detail: isContinuation ? "Sto completando una parte alla volta: il lavoro già generato viene conservato." : "Avvio un unico motore AI per l’intero sito. Se serve più spazio, continuerà automaticamente in blocchi senza cambiare modello.",
           phase: "active"
         });
 
@@ -83,10 +83,10 @@ export async function POST(request) {
         // La verifica finale usa il modello più potente ancora disponibile:
         // Hydrogen se restano tentativi, poi Gemini 3.8 Flash, Flash-Lite e OpenRouter.
         const providers = [];
-        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: isFinalize ? 24000 : 26000, thinkingLevel: "xhigh" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 12000, thinkingLevel: "high" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 6000, thinkingLevel: "medium" });
-        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: geminiKey ? 10000 : 48000 });
+        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 40000, thinkingLevel: "xhigh" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 7000, thinkingLevel: "high" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 4000, thinkingLevel: "medium" });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: geminiKey ? 4000 : 48000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
@@ -98,7 +98,7 @@ export async function POST(request) {
             : conversation;
           send("status", {
             label: "Avvio " + provider.name,
-            detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH: priorità assoluta e più tempo per progettare il sito." : provider.model === "gemini-3.8-flash" ? "Motore di riserva con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
+            detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH e fino a 40 secondi per questa fase. Lo stesso modello continuerà automaticamente fino al completamento." : provider.model === "gemini-3.8-flash" ? "Motore di riserva con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
@@ -225,7 +225,11 @@ export async function POST(request) {
               finishReason = "";
               continue;
             }
-            // Conserva i chunk già inviati e passa al modello gratuito successivo.
+            // Se il modello ha già scritto contenuto, non cambiare IA a metà sito:
+            // restituisci il frammento salvato e lascia che la richiesta successiva
+            // riprenda con lo stesso modello assegnato dal frontend.
+            if (deltaText.length > providerStartLength) break;
+            // Il fallback entra in gioco solo se il modello non ha prodotto testo.
             continue;
           }
         }
