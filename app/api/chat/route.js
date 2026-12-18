@@ -23,10 +23,11 @@ function isCompleteHtml(html) {
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const previous = typeof body.continuationText === "string" ? body.continuationText.slice(-45000) : "";
+  const MAX_SAVED_HTML_CHARS = 180000;
+  const previous = typeof body.continuationText === "string" ? body.continuationText.slice(0, MAX_SAVED_HTML_CHARS) : "";
   const allowHydrogen = body.allowHydrogen !== false;
   const isFinalize = body.mode === "finalize";
-  const currentHtml = isFinalize ? previous : (typeof body.currentHtml === "string" ? body.currentHtml.slice(0, 45000) : "");
+  const currentHtml = isFinalize ? previous : (typeof body.currentHtml === "string" ? body.currentHtml.slice(0, MAX_SAVED_HTML_CHARS) : "");
   const apiKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
 
@@ -93,7 +94,7 @@ export async function POST(request) {
           // Se un provider va in timeout dopo aver prodotto testo, il successivo
           // riprende dal frammento conservato invece di ricominciare da zero.
           const activeConversation = deltaText.trim() && !isFinalize
-            ? [...safeMessages, { role: "assistant", content: (previous + deltaText).slice(-45000) }, { role: "user", content: "Il motore precedente si è interrotto. Continua ESATTAMENTE dal punto in cui termina il codice qui sopra. Restituisci solo il seguito, senza ripetere il codice già presente. Completa l'intero HTML." }]
+            ? [...safeMessages, { role: "assistant", content: (previous + deltaText).slice(0, MAX_SAVED_HTML_CHARS) }, { role: "user", content: "Il motore precedente si è interrotto. Continua ESATTAMENTE dal punto in cui termina il codice qui sopra. Restituisci solo il seguito, senza ripetere il codice già presente. Completa l'intero HTML." }]
             : conversation;
           send("status", {
             label: "Avvio " + provider.name,
@@ -114,7 +115,7 @@ export async function POST(request) {
                 body: JSON.stringify({
                   systemInstruction: { parts: [{ text: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") }] },
                   contents,
-                  generationConfig: { temperature: 0.25, maxOutputTokens: 12000, thinkingConfig: { thinkingLevel: provider.thinkingLevel } }
+                  generationConfig: { temperature: 0.25, maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: provider.thinkingLevel } }
                 })
               });
             } else {
@@ -236,7 +237,7 @@ export async function POST(request) {
         const fullReply = isFinalize ? deltaText : previous + deltaText;
         const html = extractHtml(fullReply);
         const complete = html ? isCompleteHtml(html) : false;
-        const partial = timedOut || !complete;
+        const partial = timedOut || finishReason === "MAX_TOKENS" || finishReason === "MAX_OUTPUT_TOKENS" || !complete;
 
         send("complete", {
           reply: fullReply,
