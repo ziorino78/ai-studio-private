@@ -196,6 +196,37 @@ export async function POST(request) {
                 }
               }
             }
+            // Alcuni provider chiudono lo stream senza newline finale:
+            // recupera l'ultimo evento SSE rimasto nel buffer, altrimenti gli ultimi
+            // caratteri del sito possono andare persi e la risposta sembra vuota.
+            if (buffer.trim()) {
+              for (const trailingLine of buffer.split("\n")) {
+                if (!trailingLine.startsWith("data:")) continue;
+                const trailingData = trailingLine.slice(5).trim();
+                if (!trailingData || trailingData === "[DONE]") continue;
+                let trailingPacket;
+                try { trailingPacket = JSON.parse(trailingData); } catch { continue; }
+                let trailingText = "";
+                if (provider.kind === "gemini") {
+                  const trailingCandidate = trailingPacket?.candidates?.[0];
+                  if (trailingCandidate?.finishReason) finishReason = trailingCandidate.finishReason;
+                  trailingText = (trailingCandidate?.content?.parts || []).filter(part => !part?.thought).map(part => part?.text || "").join("");
+                  if (trailingPacket?.error) throw new Error(trailingPacket.error.message || JSON.stringify(trailingPacket.error));
+                } else {
+                  const trailingError = trailingPacket?.error || trailingPacket?.choices?.[0]?.error;
+                  if (trailingError) throw new Error(typeof trailingError === "string" ? trailingError : (trailingError.message || JSON.stringify(trailingError)));
+                  const trailingChoice = trailingPacket?.choices?.[0];
+                  if (trailingChoice?.finish_reason) finishReason = trailingChoice.finish_reason;
+                  const trailingDelta = trailingChoice?.delta?.content;
+                  if (typeof trailingDelta === "string") trailingText = trailingDelta;
+                  else if (Array.isArray(trailingDelta)) trailingText = trailingDelta.map(item => item?.text || "").join("");
+                }
+                if (trailingText) {
+                  deltaText += trailingText;
+                  if (!isFinalize) send("chunk", { text: trailingText });
+                }
+              }
+            }
             if (isFinalize) {
               const reviewedHtml = extractHtml(deltaText);
               if (reviewedHtml && isCompleteHtml(reviewedHtml)) {
