@@ -25,7 +25,6 @@ export async function POST(request) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const MAX_SAVED_HTML_CHARS = 180000;
   const previous = typeof body.continuationText === "string" ? body.continuationText.slice(0, MAX_SAVED_HTML_CHARS) : "";
-  const allowHydrogen = body.allowHydrogen !== false;
   const isFinalize = body.mode === "finalize";
   const currentHtml = isFinalize ? previous : (typeof body.currentHtml === "string" ? body.currentHtml.slice(0, MAX_SAVED_HTML_CHARS) : "");
   const apiKey = process.env.OPENROUTER_API_KEY;
@@ -80,13 +79,12 @@ export async function POST(request) {
         let lastProviderError = "";
         let timedOut = false;
 
-        // La verifica finale usa il modello più potente ancora disponibile:
-        // Hydrogen se restano tentativi, poi Gemini 3.8 Flash, Flash-Lite e OpenRouter.
+        // Gemini 3.8 Flash è il motore principale per generazione, continuazioni e revisione.
+        // Se non è disponibile o non restituisce testo, usa automaticamente i fallback gratuiti.
         const providers = [];
-        if (geminiKey && allowHydrogen) providers.push({ name: isFinalize ? "Gemini 4 Hydrogen · verifica finale" : "Gemini 4 Hydrogen", kind: "gemini", model: "gemini-4-hydrogen", timeoutMs: 40000, thinkingLevel: "xhigh" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 7000, thinkingLevel: "high" });
-        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 4000, thinkingLevel: "medium" });
-        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: geminiKey ? 4000 : 48000 });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 38000, thinkingLevel: "high" });
+        if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 7000, thinkingLevel: "medium" });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: 7000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
@@ -94,11 +92,11 @@ export async function POST(request) {
           // Se un provider va in timeout dopo aver prodotto testo, il successivo
           // riprende dal frammento conservato invece di ricominciare da zero.
           const activeConversation = deltaText.trim() && !isFinalize
-            ? [...safeMessages, { role: "assistant", content: (previous + deltaText).slice(0, MAX_SAVED_HTML_CHARS) }, { role: "user", content: "Il motore precedente si è interrotto. Continua ESATTAMENTE dal punto in cui termina il codice qui sopra. Restituisci solo il seguito, senza ripetere il codice già presente. Completa l'intero HTML." }]
+            ? [...safeMessages, { role: "assistant", content: (previous + deltaText).slice(0, MAX_SAVED_HTML_CHARS) }, { role: "user", content: "Gemini 3.8 Flash si è interrotto. Continua ESATTAMENTE dal punto in cui termina il codice qui sopra. Restituisci solo il seguito, senza ripetere il codice già presente. Completa l'intero HTML." }]
             : conversation;
           send("status", {
             label: "Avvio " + provider.name,
-            detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-4-hydrogen" ? "Modello principale con ragionamento XHIGH e fino a 40 secondi per questa fase. Lo stesso modello continuerà automaticamente fino al completamento." : provider.model === "gemini-3.8-flash" ? "Motore di riserva con ragionamento HIGH." : "Il motore precedente non ha restituito codice: provo automaticamente questa alternativa gratuita.",
+            detail: isFinalize ? "Verifica finale: il modello più potente ancora disponibile rilegge e riscrive l'intero sito. Se non risponde, provo automaticamente il successivo." : provider.model === "gemini-3.8-flash" ? "Motore principale con ragionamento HIGH e fino a 38 secondi per questa fase. Lo stesso modello continua automaticamente fino al completamento." : "Il motore principale non è disponibile: provo automaticamente questa alternativa gratuita.",
             phase: "active"
           });
           try {
@@ -252,7 +250,7 @@ export async function POST(request) {
         });
       } catch (error) {
         const message = error?.name === "TimeoutError"
-          ? "Il modello gratuito non ha prodotto una risposta entro 52 secondi. Il codice già ricevuto viene conservato: riprova per continuare."
+          ? "Il motore AI gratuito non ha risposto entro il tempo disponibile. Il codice già ricevuto viene conservato: riprova per continuare."
           : (error?.message || "Errore interno del server.");
         send("failure", { error: message });
       } finally {
