@@ -179,7 +179,13 @@ export default function Home() {
         }
         break;
       }
-      // Verifica finale affidata allo stesso motore principale, con fallback automatici.
+      // Se tutte le fasi sono state consumate senza completare l'HTML,
+      // conserva il progresso e non avvia una revisione prematura su codice incompleto.
+      if (result?.partial) {
+        persistProgress({ prompt: text, continuationText: result.reply || continuationText, messages: updated });
+        throw new Error("Ho raggiunto il limite di fasi automatiche. Il codice è stato salvato: premi Continua generazione per riprendere dal punto esatto.");
+      }
+      // Verifica finale affidata al motore principale, con fallback automatici.
       const candidateForFinal = result?.reply || continuationText;
       if (candidateForFinal) {
         persistProgress({ prompt: text, continuationText: candidateForFinal, messages: updated });
