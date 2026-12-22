@@ -115,10 +115,12 @@ export default function Home() {
     if (!html && projectName === "Nuovo progetto") setProjectName(text.length > 34 ? text.slice(0, 34) + "…" : text);
     try {
       let result = null;
-      const maxParts = 48;
-      for (let part = 0; part < maxParts; part++) {
+      // Nessun limite al numero totale di fasi: ogni risposta parziale viene salvata
+      // e la generazione continua finché il documento è completo o un errore reale
+      // impedisce di proseguire. Ogni singola chiamata resta entro il limite Vercel.
+      for (let part = 0; ; part++) {
         pushActivity({
-          label: part === 0 ? (resume ? "Ripresa della generazione" : "Avvio generazione") : "Completamento fase " + (part + 1) + " di " + maxParts,
+          label: part === 0 ? (resume ? "Ripresa della generazione" : "Avvio generazione") : "Completamento fase " + (part + 1),
           detail: part === 0
             ? (continuationText ? "Riparto dal codice salvato: non viene ricominciato da zero." : "La generazione è suddivisa in più fasi.")
             : "Il codice ricevuto viene conservato e il modello continua dal punto raggiunto.",
@@ -178,12 +180,6 @@ export default function Home() {
           continue;
         }
         break;
-      }
-      // Se tutte le fasi sono state consumate senza completare l'HTML,
-      // conserva il progresso e non avvia una revisione prematura su codice incompleto.
-      if (result?.partial) {
-        persistProgress({ prompt: text, continuationText: result.reply || continuationText, messages: updated });
-        throw new Error("Ho raggiunto il limite di fasi automatiche. Il codice è stato salvato: premi Continua generazione per riprendere dal punto esatto.");
       }
       // Verifica finale affidata al motore principale, con fallback automatici.
       const candidateForFinal = result?.reply || continuationText;
