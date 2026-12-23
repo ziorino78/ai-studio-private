@@ -264,7 +264,21 @@ export async function POST(request) {
         }
 
         if (!deltaText.trim()) {
-          throw new Error("Nessun motore AI ha restituito codice. " + String(lastProviderError || "Risposta vuota").slice(0, 500));
+          // La revisione AI è un controllo aggiuntivo, non deve mai cancellare
+          // né bloccare un sito già completo. Se tutti i revisori vanno in timeout,
+          // conserva il documento originale e applica il controllo strutturale locale.
+          if (isFinalize && isCompleteHtml(currentHtml)) {
+            deltaText = currentHtml;
+            timedOut = false;
+            finishReason = "LOCAL_HTML_VALIDATION_FALLBACK";
+            send("status", {
+              label: "Verifica AI non disponibile · controllo locale completato",
+              detail: "I modelli di revisione non hanno risposto. Il sito HTML completo è stato conservato e supera il controllo strutturale: non viene perso né bloccato.",
+              phase: "active"
+            });
+          } else {
+            throw new Error("Nessun motore AI ha restituito codice. " + String(lastProviderError || "Risposta vuota").slice(0, 500));
+          }
         }
 
         const fullReply = isFinalize ? deltaText : previous + deltaText;
