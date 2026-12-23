@@ -84,7 +84,7 @@ export async function POST(request) {
         const providers = [];
         if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.8 Flash · verifica finale" : "Gemini 3.8 Flash", kind: "gemini", model: "gemini-3.8-flash", timeoutMs: 180000, thinkingLevel: "high" });
         if (geminiKey) providers.push({ name: isFinalize ? "Gemini 3.5 Flash-Lite · verifica finale" : "Gemini 3.5 Flash-Lite", kind: "gemini", model: "gemini-3.5-flash-lite", timeoutMs: 45000, thinkingLevel: "medium" });
-        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: 55000 });
+        if (apiKey) providers.push({ name: isFinalize ? "OpenRouter · verifica finale" : "OpenRouter", kind: "openrouter", timeoutMs: 240000 });
         if (!providers.length) throw new Error("Configura GEMINI_API_KEY oppure OPENROUTER_API_KEY nelle variabili Vercel.");
 
         for (const provider of providers) {
@@ -126,7 +126,7 @@ export async function POST(request) {
                   provider: { sort: "throughput", allow_fallbacks: true },
                   stream: true,
                   temperature: 0.25,
-                  max_tokens: 8000,
+                  max_tokens: 12000,
                   messages: [
                     { role: "system", content: systemPrompt + (currentHtml ? "\n\nCODICE ATTUALE DA MODIFICARE:\n" + currentHtml : "\n\nCrea un progetto nuovo.") },
                     ...activeConversation
